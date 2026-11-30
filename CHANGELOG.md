@@ -6,6 +6,14 @@
 
 ---
 
+## [4.0.0-preview.4] - 2026-11-30
+
+- 加固推流状态机防重入：`StreamSessionController` 在源准备（`beginning`）、握手（`Starting`）、推流（`Streaming`）、等待释放（`Stopping`）及恢复（`Recovering`）期间收到相同 `whipUrl` 一律视为续期幂等忽略，避免重复建连或误清自动相机源。
+- 增加硬编异步释放冷却与视频停流自愈：`MediaOptions` / `StreamConfigAsset` 新增 `ReconnectCooldownSeconds`（默认 `0.5s`）与 `VideoStallTimeoutSeconds`（默认 `8s`）；旧原生 `WebRtcMediaPeer` 释放后等待冷却期满才允许重建（缓解 PICO `MediaCodec` 抢占失败），建连后视频持续 0 字节发送达到阈值自动触发恢复重连。
+- 强化发 Offer 前双轨就绪校验：`WebRtcMediaPeer` 在 `CreateOffer` 前校验音视频双轨均处于 `Enabled` 且 `Live` 状态并在运行期等待首帧渲染与 `WebRTC.Update` 抓帧；`SdpMunger` 新增 `ContainsAudioOpus` 校验，确保双轨 H.264 + Opus 就绪后再发起 WHIP 协商。
+- `NativeMessageReceiver` 收到 `NotifyLivePush` 时过滤非本机 `DeviceId` 的控制通知（未填 `DeviceId` 保持兼容）。
+- 说明：当前 `NotifyLive` Protobuf 协议不含 `durationSec`，本地不做倒计时停推；Editor 自动导入与测试不代替 PICO 真机 `MediaCodec` 与真实 WHIP 接收端长稳验收。
+
 ## [4.0.0-preview.3] - 2026-11-18
 
 - 04 和 07 共享可选的示例画质配置；默认示例资产为 640×360、30 fps，清空引用使用 SDK 默认 1280×720、30 fps。

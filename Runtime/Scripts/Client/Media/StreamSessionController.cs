@@ -83,7 +83,10 @@ namespace MyVerseXRSDK
             if (!Uri.TryCreate(url, UriKind.Absolute, out var address) ||
                 (address.Scheme != Uri.UriSchemeHttp && address.Scheme != Uri.UriSchemeHttps))
             { report(SdkResult.Fail(SdkErrorCode.InvalidArgument, "推流地址必须为HTTP或HTTPS地址")); return; }
-            if (desiredUrl == url && desiredEpoch == epoch && active != null) return;
+            // 同一会话代次且目标 URL 未变：覆盖准备源、握手、推流、等待释放及恢复期，一律视为续期忽略，禁止重入重建
+            if (desiredUrl == url && desiredEpoch == epoch && !failed &&
+                (active != null || beginning || retiring.Count > 0 || State == StreamingState.Recovering))
+                return;
             long revision = ++controlRevision;
             Stop(false);
             // 状态/清源回调可能重入新的控制命令；较旧的调用栈不得覆盖后来的意图。

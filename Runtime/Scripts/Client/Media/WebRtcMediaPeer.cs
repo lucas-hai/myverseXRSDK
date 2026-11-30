@@ -23,6 +23,9 @@ namespace MyVerseXRSDK
         private bool closing;
         private bool failureSent;
         private bool releaseErrorReported;
+        private bool hadNativeMedia;
+        private bool nativeReleased;
+        private double nativeReleasedAt;
         private double disconnectedAt = -1;
         private long epoch;
         public bool IsReleased { get; private set; }
@@ -46,6 +49,7 @@ namespace MyVerseXRSDK
             { Fail($"推流输出尺寸{output.width}x{output.height}无效，编码器允许145–4096 x 49–4096", false, SdkErrorCode.InvalidArgument); return; }
             try
             {
+                hadNativeMedia = true;
                 var configuration = new RTCConfiguration { iceServers = Array.Empty<RTCIceServer>() };
                 peer = new RTCPeerConnection(ref configuration);
                 peer.OnConnectionStateChange = OnConnection;
@@ -128,7 +132,16 @@ namespace MyVerseXRSDK
 
         private void ReleaseWhenSafe()
         {
-            if (IsReleased || (pump != null && !pump.IsDrained)) return;
+            if (IsReleased) return;
+            if (nativeReleased)
+            {
+                // 等待 PICO/Android 底层编码线程完成 MediaCodec 异步释放后再允许重建
+                if (!hadNativeMedia || !Application.isPlaying || options.ReconnectCooldownSeconds <= 0 ||
+                    Time.realtimeSinceStartupAsDouble - nativeReleasedAt >= options.ReconnectCooldownSeconds)
+                    IsReleased = true;
+                return;
+            }
+            if (pump != null && !pump.IsDrained) return;
             if (pendingStats != null)
             {
                 if (!pendingStats.IsDone) return;
@@ -148,7 +161,10 @@ namespace MyVerseXRSDK
                 audioTrack?.Dispose(); audioTrack = null;
                 peer?.Dispose(); peer = null;
                 pump = null;
-                IsReleased = true;
+                nativeReleased = true;
+                nativeReleasedAt = Time.realtimeSinceStartupAsDouble;
+                if (!hadNativeMedia || !Application.isPlaying || options.ReconnectCooldownSeconds <= 0)
+                    IsReleased = true;
             }
             catch (Exception error)
             {

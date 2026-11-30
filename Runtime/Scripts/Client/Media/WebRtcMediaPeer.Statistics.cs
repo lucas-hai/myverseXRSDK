@@ -11,6 +11,7 @@ namespace MyVerseXRSDK
         private ulong lastVideoBytes;
         private ulong lastAudioBytes;
         private double lastStatsTime;
+        private double videoStallSince = -1;
 
         private IEnumerator CollectStatistics()
         {
@@ -27,7 +28,9 @@ namespace MyVerseXRSDK
                 { host.Log.Write(SdkLogLevel.Warning, "Streaming", "[MVXRSDK] 获取媒体统计失败：" + completed.Error.message); continue; }
                 using var report = completed.Value;
                 if (report == null) continue;
-                Statistics?.Invoke(BuildStatistics(report));
+                var snapshot = BuildStatistics(report);
+                if (closing) yield break;
+                Statistics?.Invoke(snapshot);
             }
         }
 
@@ -51,6 +54,19 @@ namespace MyVerseXRSDK
             double elapsed = lastStatsTime > 0 ? now - lastStatsTime : 0;
             double videoRate = elapsed > 0 && videoBytes >= lastVideoBytes ? (videoBytes - lastVideoBytes) * 0.008 / elapsed : 0;
             double audioRate = elapsed > 0 && audioBytes >= lastAudioBytes ? (audioBytes - lastAudioBytes) * 0.008 / elapsed : 0;
+            if (videoBytes > lastVideoBytes)
+            {
+                videoStallSince = -1;
+            }
+            else if (lastStatsTime > 0)
+            {
+                if (videoStallSince < 0) videoStallSince = now;
+                else if (options.VideoStallTimeoutSeconds > 0 && now - videoStallSince >= options.VideoStallTimeoutSeconds)
+                {
+                    host.Log.Write(SdkLogLevel.Warning, "Streaming", $"[MVXRSDK] 检测到视频轨持续{options.VideoStallTimeoutSeconds:F0}秒无发送字节，触发自动重连恢复");
+                    Fail($"视频轨持续{options.VideoStallTimeoutSeconds:F0}秒无数据发送（可能硬编异常）", true);
+                }
+            }
             lastVideoBytes = videoBytes; lastAudioBytes = audioBytes; lastStatsTime = now;
             return new StreamingStatistics(epoch, now, videoRate, audioRate, rtt, lost);
         }

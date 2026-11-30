@@ -62,6 +62,10 @@ namespace MyVerseXRSDK
         [Min(0.1f)] public float StatisticsIntervalSeconds = 1;
         [Min(0.1f)] public float RemoteCleanupSeconds = 2;
         [Min(0.1f)] public float AudioDrainWarningSeconds = 5;
+        [Tooltip("旧会话销毁后等待硬件编码器彻底释放的冷却秒数；0 表示不等待。")]
+        [Min(0f)] public float ReconnectCooldownSeconds = 0.5f;
+        [Tooltip("建连后视频轨连续无数据发送的超时秒数，超时后自动重建恢复；0 表示禁用。")]
+        [Min(0f)] public float VideoStallTimeoutSeconds = 8f;
         [Min(1)] public int AudioBufferSamples = 32768;
         public int[] RetryDelaysMilliseconds = { 2000, 5000, 10000 };
 
@@ -76,7 +80,8 @@ namespace MyVerseXRSDK
                 IceGatheringTimeoutSeconds = IceGatheringTimeoutSeconds, HttpTimeoutSeconds = HttpTimeoutSeconds,
                 HandshakeTimeoutSeconds = HandshakeTimeoutSeconds, DisconnectedGraceSeconds = DisconnectedGraceSeconds,
                 StatisticsIntervalSeconds = StatisticsIntervalSeconds, RemoteCleanupSeconds = RemoteCleanupSeconds,
-                AudioDrainWarningSeconds = AudioDrainWarningSeconds, AudioBufferSamples = AudioBufferSamples,
+                AudioDrainWarningSeconds = AudioDrainWarningSeconds, ReconnectCooldownSeconds = ReconnectCooldownSeconds,
+                VideoStallTimeoutSeconds = VideoStallTimeoutSeconds, AudioBufferSamples = AudioBufferSamples,
                 RetryDelaysMilliseconds = RetryDelaysMilliseconds
             }.Capture();
         }

@@ -8,8 +8,21 @@ namespace MyVerseXRSDK
 {
     internal sealed partial class WebRtcMediaPeer
     {
+        private bool AreMediaTracksReady() =>
+            videoTrack != null && audioTrack != null &&
+            videoTrack.Enabled && audioTrack.Enabled &&
+            videoTrack.ReadyState == TrackState.Live && audioTrack.ReadyState == TrackState.Live;
+
         private IEnumerator Negotiate()
         {
+            if (!AreMediaTracksReady()) { Fail("音视频轨道未就绪，取消发起WHIP协商", true); yield break; }
+            if (Application.isPlaying)
+            {
+                // 等待相机完成首帧渲染/Blit及 WebRTC.Update 首次抓帧，再发起 SDP Offer
+                yield return new WaitForEndOfFrame();
+                if (closing) yield break;
+                if (!AreMediaTracksReady()) { Fail("首帧渲染后音视频轨道未就绪，取消发起WHIP协商", true); yield break; }
+            }
             var offer = peer.CreateOffer();
             yield return offer;
             if (closing) yield break;
@@ -21,6 +34,12 @@ namespace MyVerseXRSDK
                 description.sdp = SdpMunger.ForceH264Only(description.sdp);
                 if (!SdpMunger.ValidateVideoPayload(description.sdp)) { Fail("H.264 SDP payload无效", false); yield break; }
             }
+            else if (!SdpMunger.ValidateVideoPayload(description.sdp))
+            {
+                Fail("设备SDP不含有效视频编码能力", false);
+                yield break;
+            }
+            if (!SdpMunger.ContainsAudioOpus(description.sdp)) { Fail("设备SDP不含Opus音频编码能力", false); yield break; }
             description.sdp = SdpMunger.SetBandwidth(description.sdp, options.VideoBandwidthKbps);
             var local = peer.SetLocalDescription(ref description);
             yield return local;

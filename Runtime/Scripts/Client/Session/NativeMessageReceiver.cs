@@ -82,8 +82,11 @@ namespace MyVerseXRSDK
         }
         private void OnLive(int code, byte[] data)
         {
-            if (CanAccept(code) && ProtocolMapper.TryParse(global::NotifyLive.Parser, data, out var push, session.Log))
-                session.ReceiveLive(session.Current.Epoch, push.StreamServerIp, push.Start);
+            if (!CanAccept(code) || !ProtocolMapper.TryParse(global::NotifyLive.Parser, data, out var push, session.Log)) return;
+            // 仅处理发往本机（或未指定 deviceId）的推流控制通知
+            if (!string.IsNullOrEmpty(push.DeviceId) && !string.Equals(push.DeviceId, deviceId, StringComparison.Ordinal))
+                return;
+            session.ReceiveLive(session.Current.Epoch, push.StreamServerIp, push.Start);
         }
         private void OnSelected(int code, byte[] data)
         {
