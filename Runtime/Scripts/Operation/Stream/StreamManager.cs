@@ -30,6 +30,11 @@ namespace MyVerseXRSDK
         // capture 启动时的 gen，yield 完成后比对，不一致直接 yield break。避免 CancelStreamRetry
         // 在 coroutine 已通过检查、即将调 Start 的窗口里失效（field 已 null 但 Start 仍会执行）
         private static int s_StreamRetryGen;
+        // 硬编释放冷却调度：旧会话停止/失败后，新 URL 开流须等 ReconnectCooldownSec 避免 MediaCodec 抢占
+        private static Coroutine s_CooldownStartCoroutine;
+        private static int s_CooldownStartGen;
+        private static string s_PendingCooldownUrl;
+        private static float s_LastStopRealtime = -999f;
         // 自动接源 pending：camera 重载缓存的相机；会话启动时消费（见 TryAutoAttachPendingCamera, Task 8 接线）
         private static UnityEngine.Camera s_PendingAutoCamera;
         // SDK 自动接上的源实例（谁接的谁清）。记实例而非 bool：相机销毁自保护或业务换源后，
@@ -128,11 +133,13 @@ namespace MyVerseXRSDK
         private static void ResetTransientState()
         {
             CancelStreamRetry();
+            CancelPendingCooldownStart();
             s_LastStreamUrl = null;
             s_RetryAttempts = 0;
             s_LatestStats = null;
             s_PendingAutoCamera = null;
             s_AutoAttachedSource = null;
+            s_LastStopRealtime = -999f;
         }
 
         // === 对 MVXRSDK Facade 暴露的方法 ===
@@ -322,6 +329,15 @@ namespace MyVerseXRSDK
 
             if (!SocketSystem.TryParse<global::NotifyLive>(buffer, out var notify, "Stream.NotifyLive")) return;
 
+            // 仅响应发往本机（或未指定 deviceId）的 NotifyLive，防止广播串台触发误建连/误停流
+            if (!string.IsNullOrEmpty(notify.DeviceId) &&
+                !string.IsNullOrEmpty(MVXRSDK.DeviceId) &&
+                !string.Equals(notify.DeviceId, MVXRSDK.DeviceId, System.StringComparison.Ordinal))
+            {
+                MVXRSDKLog.Info($"StreamManager: 忽略非本机 NotifyLive target={notify.DeviceId} self={MVXRSDK.DeviceId}");
+                return;
+            }
+
             MVXRSDKLog.Info($"StreamManager: 收到 NotifyLive start={notify.Start} url={notify.StreamServerIp} deviceId={notify.DeviceId}");
             ApplyNotifyLive(notify.StreamServerIp, notify.Start);
         }
@@ -356,42 +372,94 @@ namespace MyVerseXRSDK
                     return;
                 }
 
-                // 收到新 NotifyLive：取消可能在跑的自动重试 + 重置 attempt 计数 + 更新缓存 URL
-                // 缓存的 URL 用于 OnFailed 后 SDK 自动 retry，覆盖 server 没再推 NotifyLive 的窗口
+                // 冷却等待中收到同一 URL：视为续期/重复指令，幂等忽略，保留冷却队列
+                if (s_CooldownStartCoroutine != null && s_PendingCooldownUrl == url)
+                {
+                    MVXRSDKLog.Info($"StreamManager: NotifyLive(start) 冷却等待中且 URL 未变，幂等忽略 url={url}");
+                    return;
+                }
+
+                // 播控文档 §4.2.1 幂等语义：当前已在握手/推流且 URL 未变时直接返回，不得重置重试或断流
+                if (m_PushModule.State != PushStreamState.Idle && m_PushModule.CurrentWhipUrl == url)
+                {
+                    MVXRSDKLog.Info($"StreamManager: NotifyLive(start) URL 未变，幂等忽略 url={url}");
+                    return;
+                }
+
+                // 确认进入新地址或重新建连：取消旧重试与旧冷却、更新缓存 URL
                 CancelStreamRetry();
+                CancelPendingCooldownStart();
                 s_RetryAttempts = 0;
                 s_LastStreamUrl = url;
 
-                // 播控文档 §4.2.1 幂等语义：当前已在推流时——
-                //   URL 未变 → 忽略（中控可能重发同一条 start）
-                //   URL 变更 → 断旧重连（播控可能换 IP / 重签 token）
                 if (m_PushModule.State != PushStreamState.Idle)
                 {
-                    if (m_PushModule.CurrentWhipUrl == url)
-                    {
-                        MVXRSDKLog.Info($"StreamManager: NotifyLive(start) URL 未变，幂等忽略 url={url}");
-                        return;
-                    }
                     MVXRSDKLog.Info($"StreamManager: NotifyLive(start) URL 变更，断旧重连 old={m_PushModule.CurrentWhipUrl} new={url}");
                     m_PushModule.Stop(StreamStopReason.ConfigChanged);
                 }
 
-                m_PushModule.Start(url);
-                // Start 同步失败（factory null 等）会回落 Idle；只有真正进入会话才抛 Starting
-                // 注：内部自动重试（StreamRetryCoroutine）不走本路径，不会重复触发
-                if (m_PushModule.State != PushStreamState.Idle)
+                float cooldown = StreamConfig.Active.ReconnectCooldownSec;
+                float elapsed = Time.realtimeSinceStartup - s_LastStopRealtime;
+                float wait = cooldown > 0f ? cooldown - elapsed : 0f;
+                if (wait > 0.01f)
                 {
-                    MVXRSDK.RaisePushStreamStarting(url);
-                    TryAutoAttachPendingCamera();
+                    int gen = ++s_CooldownStartGen;
+                    s_PendingCooldownUrl = url;
+                    MVXRSDKLog.Info($"StreamManager: 等待硬编释放冷却 {wait:F2}s 后开流 url={url}");
+                    s_CooldownStartCoroutine = MonoSystem.Start_Coroutine(CooldownStartCoroutine(url, wait, gen));
+                    if (s_CooldownStartCoroutine != null) return;
+                    // 无 MonoSystem 宿主（如纯 EditMode 单测）时清空冷却状态并同步继续
+                    s_PendingCooldownUrl = null;
                 }
+
+                StartSessionWithSourceFirst(url);
             }
             else
             {
-                // server 主动 stop：清缓存 URL + 取消自动重试，不再尝试恢复
+                // server 主动 stop：清缓存 URL + 取消自动重试与冷却，不再尝试恢复
                 s_LastStreamUrl = null;
                 s_RetryAttempts = 0;
                 CancelStreamRetry();
+                CancelPendingCooldownStart();
                 m_PushModule.Stop(StreamStopReason.ServerStop);
+            }
+        }
+
+        private static void StartSessionWithSourceFirst(string url)
+        {
+            // 先通知业务接源 / 自动挂接导演相机，再启动 WebRTC 协商，避免未挂载画面源即发 Offer
+            MVXRSDK.RaisePushStreamStarting(url);
+            TryAutoAttachPendingCamera();
+
+            m_PushModule.Start(url);
+            if (m_PushModule.State == PushStreamState.Idle)
+            {
+                ClearAutoAttachedSource("推流启动同步失败");
+            }
+        }
+
+        private static IEnumerator CooldownStartCoroutine(string url, float waitSeconds, int gen)
+        {
+            yield return new WaitForSecondsRealtime(waitSeconds);
+            if (gen != s_CooldownStartGen || !m_Initialized || m_PushModule == null) yield break;
+            s_CooldownStartCoroutine = null;
+            s_PendingCooldownUrl = null;
+            if (m_PushModule.State != PushStreamState.Idle)
+            {
+                MVXRSDKLog.Info($"StreamManager: 冷却结束但状态已变为 {m_PushModule.State}，跳过开流");
+                yield break;
+            }
+            StartSessionWithSourceFirst(url);
+        }
+
+        private static void CancelPendingCooldownStart()
+        {
+            s_CooldownStartGen++;
+            s_PendingCooldownUrl = null;
+            if (s_CooldownStartCoroutine != null)
+            {
+                MonoSystem.Stop_Coroutine(s_CooldownStartCoroutine);
+                s_CooldownStartCoroutine = null;
             }
         }
 
@@ -557,6 +625,7 @@ namespace MyVerseXRSDK
 
         private static void HandlePushStopped(StreamStopReason reason)
         {
+            s_LastStopRealtime = Time.realtimeSinceStartup;
             // 停流后清空 stats 快照，避免业务侧拿到陈旧数据
             s_LatestStats = null;
             // 谁接的谁清：SDK 自动接的源停流时自动清除；业务手动接的由业务自清
@@ -573,6 +642,7 @@ namespace MyVerseXRSDK
 
         private static void HandlePushFailed(MVXRSDKErrorCode code, string msg)
         {
+            s_LastStopRealtime = Time.realtimeSinceStartup;
             EventSystem.EventTrigger(MVXRSDKEventType.PUSH_STREAM_FAILED, code, msg);
             MVXRSDK.RaisePushStreamFailed(code, msg);
 

@@ -36,6 +36,7 @@ namespace MyVerseXRSDK
         private string m_Location;   // WHIP 返回的 stream session URL，用于 DELETE
         // 当前协程使用的 WhipClient；Stop 时复用其 Delete 协程发送注销，避免重新构造
         private WhipClient m_CurrentWhip;
+        private Coroutine m_HandshakeGuardCo;
 
         internal event Action<string> OnStarted;
         internal event Action<StreamStopReason> OnStopped;
@@ -85,7 +86,22 @@ namespace MyVerseXRSDK
             // 注：不订阅 m_Session.OnDisconnected——WebRTCSystem 内部已在 Disconnected 时启自愈
             // 协程，超时后会通过 OnFailed 上报；上游不需要短暂断流的中间信号
 
+            var startedSession = m_Session;
             m_Session.Start(m_GetSource());
+            if (ReferenceEquals(m_Session, startedSession) && State == PushStreamState.Starting &&
+                StreamConfig.Active.WhipHandshakeTimeoutSec > 0)
+            {
+                m_HandshakeGuardCo = MonoSystem.Start_Coroutine(
+                    HandshakeGuardCoroutine(startedSession, StreamConfig.Active.WhipHandshakeTimeoutSec));
+            }
+        }
+
+        private IEnumerator HandshakeGuardCoroutine(IWebRTCSession session, int timeoutSec)
+        {
+            yield return new WaitForSecondsRealtime(timeoutSec);
+            if (!ReferenceEquals(session, m_Session) || State != PushStreamState.Starting) yield break;
+            m_HandshakeGuardCo = null;
+            FailAndReset(MVXRSDKErrorCode.IceConnectionFailed, $"WebRTC 握手总超时 {timeoutSec}s");
         }
 
         private void OnSessionStats(StreamStats stats)
@@ -120,16 +136,25 @@ namespace MyVerseXRSDK
             // StreamConfig.WhipHandshakeTimeoutSec 让业务可调
             float deadline = Time.realtimeSinceStartup + StreamConfig.Active.WhipHandshakeTimeoutSec;
             WhipResponse resp = null;
-            var postCo = MonoSystem.Start_Coroutine(WhipPostWrapper(whip, whipUrl, sdpOffer, r => resp = r));
+            var postCo = MonoSystem.Start_Coroutine(WhipPostWrapper(whip, whipUrl, sdpOffer, r =>
+            {
+                resp = r;
+                // 若等待响应期间当前会话已被替换或停止，仍需注销迟到的远端 session，避免流冲突
+                if (!ReferenceEquals(session, m_Session) && r != null && r.Success && !string.IsNullOrEmpty(r.Location))
+                {
+                    MVXRSDKLog.Info($"PushStreamModule: 清理旧会话迟到的 WHIP session location={r.Location}");
+                    MonoSystem.Start_Coroutine(whip.Delete(r.Location, retryOnFailure: false));
+                }
+            }));
             while (resp == null && Time.realtimeSinceStartup < deadline)
             {
-                if (session != m_Session) yield break;  // 期间发生了 Stop/Start，立刻退出，留 cleanup 给主路径
+                if (!ReferenceEquals(session, m_Session)) yield break;  // 期间发生了 Stop/Start，由回调清理迟到资源
                 yield return null;
             }
             if (resp == null)
             {
                 if (postCo != null) MonoSystem.Stop_Coroutine(postCo);
-                if (session == m_Session)
+                if (ReferenceEquals(session, m_Session))
                     FailAndReset(MVXRSDKErrorCode.WhipPostFailed, $"WHIP 握手超时 {StreamConfig.Active.WhipHandshakeTimeoutSec}s");
                 yield break;
             }
@@ -168,8 +193,16 @@ namespace MyVerseXRSDK
 
         private void OnConnected()
         {
+            StopHandshakeGuard();
             SetState(PushStreamState.Started);
             OnStarted?.Invoke(CurrentWhipUrl);
+        }
+
+        private void StopHandshakeGuard()
+        {
+            if (m_HandshakeGuardCo == null) return;
+            MonoSystem.Stop_Coroutine(m_HandshakeGuardCo);
+            m_HandshakeGuardCo = null;
         }
 
         private void OnSessionFailed(MVXRSDKErrorCode code, string msg)
@@ -231,6 +264,7 @@ namespace MyVerseXRSDK
 
         private void CleanupSession()
         {
+            StopHandshakeGuard();
             m_CurrentWhip = null;
             if (m_Session == null) return;
             m_Session.OnLocalSdpReady -= OnLocalSdpReady;

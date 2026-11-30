@@ -43,6 +43,8 @@ namespace MyVerseXRSDK
         private Coroutine m_SetRemoteCo;
         private long m_LastBytesSent;
         private float m_LastStatsTime;
+        private ulong m_LastVideoBytes;
+        private float m_VideoStallSince = -1f;
         private bool m_Disposed;
 
         // com.unity.webrtc 3.0.0-pre.8 H.264/VP8 编码器对 VideoStreamTrack 绑定 RT 的最小尺寸要求
@@ -114,11 +116,32 @@ namespace MyVerseXRSDK
             m_NegotiateCo = MonoSystem.Start_Coroutine(NegotiateOffer());
         }
 
+        private bool AreTracksReady() =>
+            m_VideoTrack != null && m_AudioTrack != null &&
+            m_VideoTrack.Enabled && m_AudioTrack.Enabled &&
+            m_VideoTrack.ReadyState == TrackState.Live && m_AudioTrack.ReadyState == TrackState.Live;
+
         private IEnumerator NegotiateOffer()
         {
             // 每个 yield 之后必须重新检查 m_Disposed/m_PC，因为 Dispose 可能在握手过程中被调用——
             // 即使 StopCoroutines 已 stop 本协程，已经在执行中的 frame 仍可能继续到下一句
             if (m_Disposed || m_PC == null) yield break;
+            if (!AreTracksReady())
+            {
+                OnFailed?.Invoke(MVXRSDKErrorCode.WebRTCInitFailed, "音视频轨道未就绪，取消发起 SDP Offer");
+                yield break;
+            }
+            if (Application.isPlaying)
+            {
+                // 等待首帧渲染及 WebRTC.Update 完成抓帧，确保视频轨已具备有效纹理提交
+                yield return new WaitForEndOfFrame();
+                if (m_Disposed || m_PC == null) yield break;
+                if (!AreTracksReady())
+                {
+                    OnFailed?.Invoke(MVXRSDKErrorCode.WebRTCInitFailed, "首帧渲染后音视频轨道未就绪，取消发起 SDP Offer");
+                    yield break;
+                }
+            }
             var offerOp = m_PC.CreateOffer();
             yield return offerOp;
             if (m_Disposed || m_PC == null) yield break;
@@ -150,6 +173,16 @@ namespace MyVerseXRSDK
                         "SDP munge 后 m=video payload 校验失败");
                     yield break;
                 }
+            }
+            else if (!SdpMunger.ValidateVideoPayload(desc.sdp))
+            {
+                OnFailed?.Invoke(MVXRSDKErrorCode.CodecNegotiationFailed, "SDP offer 不含有效视频 payload");
+                yield break;
+            }
+            if (!SdpMunger.ContainsAudioOpus(desc.sdp))
+            {
+                OnFailed?.Invoke(MVXRSDKErrorCode.CodecNegotiationFailed, "SDP offer 不含 Opus 音频编码能力");
+                yield break;
             }
             desc.sdp = SdpMunger.SetBandwidth(desc.sdp, cfg.VideoBandwidthKbps);
 
@@ -465,6 +498,7 @@ namespace MyVerseXRSDK
                 }
 
                 var snapshot = BuildStreamStats(op.Value);
+                if (m_Disposed) yield break;
                 try { OnStatsUpdated?.Invoke(snapshot); }
                 catch (Exception ex) { MVXRSDKLog.Warning($"WebRTCSystem: stats subscriber threw {ex.Message}"); }
             }
@@ -475,6 +509,7 @@ namespace MyVerseXRSDK
             var s = new StreamStats { Timestamp = Time.realtimeSinceStartup };
             if (report == null) return s;
 
+            ulong videoBytes = 0;
             foreach (var kv in report.Stats)
             {
                 var stat = kv.Value;
@@ -485,6 +520,7 @@ namespace MyVerseXRSDK
                     s.BytesSent += (long)outbound.bytesSent;
                     s.PacketsSent += (long)outbound.packetsSent;
                     s.FramesEncoded += (int)outbound.framesEncoded;
+                    if (outbound.kind == "video") videoBytes += outbound.bytesSent;
                 }
                 else if (stat is RTCRemoteInboundRtpStreamStats remoteIn)
                 {
@@ -502,6 +538,26 @@ namespace MyVerseXRSDK
                         s.RttMs = pair.currentRoundTripTime * 1000.0;
                 }
             }
+
+            // 检测"只有音频没有视频"：视频发送字节长期不增长则上报可恢复错误触发自动重建
+            if (videoBytes > m_LastVideoBytes)
+            {
+                m_VideoStallSince = -1f;
+            }
+            else if (m_LastStatsTime > 0f)
+            {
+                if (m_VideoStallSince < 0f) m_VideoStallSince = s.Timestamp;
+                else
+                {
+                    float stallSec = StreamConfig.Active.VideoStallTimeoutSec;
+                    if (stallSec > 0f && s.Timestamp - m_VideoStallSince >= stallSec)
+                    {
+                        MVXRSDKLog.Warning($"WebRTCSystem: 检测到视频轨持续 {stallSec:F0}s 无数据发送（可能硬编异常），触发重建");
+                        OnFailed?.Invoke(MVXRSDKErrorCode.ConnectionLost, $"video track stalled for {stallSec:F0}s");
+                    }
+                }
+            }
+            m_LastVideoBytes = videoBytes;
 
             // 估算瞬时视频码率：本次 BytesSent 与上次差值 / 时间差
             if (m_LastStatsTime > 0 && s.Timestamp > m_LastStatsTime)

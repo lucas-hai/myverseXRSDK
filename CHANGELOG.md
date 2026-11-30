@@ -6,6 +6,18 @@
 
 ---
 
+## [3.3.2] - 2026-11-30
+
+### Fixed
+- **推流状态机硬编抢占与“有音无画 / 推流超时”防护**：
+  - `StreamManager` 增加硬编异步释放冷却（`StreamConfig.ReconnectCooldownSec`，默认 `0.5s`）与冷却等待期同 URL 防重入，避免 URL/token 变更或停流紧接开流时同帧 0ms 销毁重建导致 PICO `MediaCodec` 抢占失败；同时过滤非本机 `NotifyLive.DeviceId`。
+  - 修正 `StreamManager` 接源与建连顺序：先触发 `OnPushStreamStarting` 与自动挂接导演相机，再调用 `PushStreamModule.Start` 建连，避免未挂载画面源即发 SDP Offer。
+  - `PushStreamModule` 新增覆盖整段 `Starting`（含 `SetRemoteAnswer` 之后）的总握手超时守卫；握手中途会话被替换时，对迟到返回的旧 WHIP `POST` 自动补发 `DELETE` 注销远端残留 session。
+  - `WebRTCSystem` 在 `CreateOffer` 前检查音视频双轨均处于 `Enabled` 且 `Live` 并在运行期 `WaitForEndOfFrame` 等待首帧抓帧；`SdpMunger` 新增 `ContainsAudioOpus` 校验，确保双轨 H.264 + Opus 就绪后再发 Offer；`BuildStreamStats` 分轨监测视频停流超时（`StreamConfig.VideoStallTimeoutSec`，默认 `8s`），触发自动恢复重连。
+  - 说明：`NotifyLive` 协议当前不含 `durationSec`，本地不做倒计时停推；Editor 单测不代替 PICO 真机 `MediaCodec` 与真实 WHIP 接收端验收。
+
+---
+
 ## [3.3.1] - 2026-07-23
 
 ### Fixed

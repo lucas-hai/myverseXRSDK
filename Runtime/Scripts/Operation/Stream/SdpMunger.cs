@@ -172,6 +172,47 @@ namespace MyVerseXRSDK
         }
 
         /// <summary>
+        /// 校验 SDP 是否包含有效音频 section 且声明了 Opus codec。
+        /// 避免音视频双轨挂载异常时只以残缺音频或单视频能力建连。
+        /// </summary>
+        public static bool ContainsAudioOpus(string sdp)
+        {
+            if (string.IsNullOrEmpty(sdp)) return false;
+
+            var lines = SplitSdpLines(sdp);
+            string currentMedia = null;
+            HashSet<string> audioPayloads = null;
+
+            foreach (var line in lines)
+            {
+                if (line.StartsWith("m="))
+                {
+                    var parts = line.Split(' ');
+                    currentMedia = parts[0].Length > 2 ? parts[0].Substring(2) : null;
+                    if (currentMedia == "audio")
+                    {
+                        audioPayloads = new HashSet<string>();
+                        for (int i = 3; i < parts.Length; i++)
+                        {
+                            if (!string.IsNullOrEmpty(parts[i])) audioPayloads.Add(parts[i]);
+                        }
+                    }
+                    continue;
+                }
+
+                if (currentMedia == "audio" && audioPayloads != null && audioPayloads.Count > 0)
+                {
+                    var m = Regex.Match(line, @"^a=rtpmap:(\d+)\s+opus/", RegexOptions.IgnoreCase);
+                    if (m.Success && audioPayloads.Contains(m.Groups[1].Value))
+                    {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+
+        /// <summary>
         /// 兼容 CRLF / LF 行尾并过滤空行（含 Split 末尾产生的空字符串）。
         /// 必须过滤空行，否则 sb 重组后会出现 "\r\n\r\n"（空 SDP 行），
         /// com.unity.webrtc 的 SetLocalDescription 会报 "Invalid SDP line"。

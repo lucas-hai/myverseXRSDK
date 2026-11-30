@@ -78,6 +78,12 @@ namespace MyVerseXRSDK
         /// <summary>实时 Stats 采集间隔（毫秒）。Phase 3.1 GetStats 使用。</summary>
         public int StatsReportIntervalMs = 1000;
 
+        /// <summary>旧推流会话销毁后等待硬件编码器完全释放的冷却秒数；0 表示不等待。</summary>
+        public float ReconnectCooldownSec = 0.5f;
+
+        /// <summary>建连后视频轨连续无发送字节的超时判定（秒），超时后触发自动恢复；0 表示禁用。</summary>
+        public float VideoStallTimeoutSec = 8f;
+
         // === 全局 Active 单例 ===
 
         private static StreamConfig s_Active = new StreamConfig();
