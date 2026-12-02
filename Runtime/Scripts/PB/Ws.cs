@@ -9,7 +9,7 @@ using pb = global::Google.Protobuf;
 using pbc = global::Google.Protobuf.Collections;
 using pbr = global::Google.Protobuf.Reflection;
 using scg = global::System.Collections.Generic;
-namespace Protobuf {
+namespace MyVerseXRSDK.Protocol {
 
   /// <summary>Holder for reflection information generated from ws.proto</summary>
   public static partial class WsReflection {
@@ -28,12 +28,13 @@ namespace Protobuf {
             "IAEoCRITCgtzZXJ2aWNlTmFtZRgCIAEoCRIMCgRkYXRhGAMgASgMEg0KBXJl",
             "cUlkGAQgASgFIlkKCldTUmVzcG9uc2USEwoLbWVzc2FnZVR5cGUYASABKAkS",
             "DAoEZGF0YRgCIAEoDBINCgVyZXFJZBgDIAEoBRIMCgRjb2RlGAQgASgFEgsK",
-            "A3ppcBgFIAEoCEIHWgUuLztwYmIGcHJvdG8z"));
+            "A3ppcBgFIAEoCEIfWgUuLztwYqoCFU15VmVyc2VYUlNESy5Qcm90b2NvbGIG",
+            "cHJvdG8z"));
       descriptor = pbr::FileDescriptor.FromGeneratedCode(descriptorData,
           new pbr::FileDescriptor[] { },
           new pbr::GeneratedClrTypeInfo(null, null, new pbr::GeneratedClrTypeInfo[] {
-            new pbr::GeneratedClrTypeInfo(typeof(global::Protobuf.WSMessage), global::Protobuf.WSMessage.Parser, new[]{ "Module", "ServiceName", "Data", "ReqId" }, null, null, null, null),
-            new pbr::GeneratedClrTypeInfo(typeof(global::Protobuf.WSResponse), global::Protobuf.WSResponse.Parser, new[]{ "MessageType", "Data", "ReqId", "Code", "Zip" }, null, null, null, null)
+            new pbr::GeneratedClrTypeInfo(typeof(global::MyVerseXRSDK.Protocol.WSMessage), global::MyVerseXRSDK.Protocol.WSMessage.Parser, new[]{ "Module", "ServiceName", "Data", "ReqId" }, null, null, null, null),
+            new pbr::GeneratedClrTypeInfo(typeof(global::MyVerseXRSDK.Protocol.WSResponse), global::MyVerseXRSDK.Protocol.WSResponse.Parser, new[]{ "MessageType", "Data", "ReqId", "Code", "Zip" }, null, null, null, null)
           }));
     }
     #endregion
@@ -48,7 +49,7 @@ namespace Protobuf {
 
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
     public static pbr::MessageDescriptor Descriptor {
-      get { return global::Protobuf.WsReflection.Descriptor.MessageTypes[0]; }
+      get { return global::MyVerseXRSDK.Protocol.WsReflection.Descriptor.MessageTypes[0]; }
     }
 
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
@@ -273,7 +274,7 @@ namespace Protobuf {
 
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]
     public static pbr::MessageDescriptor Descriptor {
-      get { return global::Protobuf.WsReflection.Descriptor.MessageTypes[1]; }
+      get { return global::MyVerseXRSDK.Protocol.WsReflection.Descriptor.MessageTypes[1]; }
     }
 
     [global::System.Diagnostics.DebuggerNonUserCodeAttribute]

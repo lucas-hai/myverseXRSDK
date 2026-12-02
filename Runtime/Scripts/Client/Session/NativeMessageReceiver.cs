@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using MyVerseXRSDK.Protocol;
 
 namespace MyVerseXRSDK
 {
@@ -82,7 +83,7 @@ namespace MyVerseXRSDK
         }
         private void OnLive(int code, byte[] data)
         {
-            if (!CanAccept(code) || !ProtocolMapper.TryParse(global::NotifyLive.Parser, data, out var push, session.Log)) return;
+            if (!CanAccept(code) || !ProtocolMapper.TryParse(NotifyLive.Parser, data, out var push, session.Log)) return;
             // 仅处理发往本机（或未指定 deviceId）的推流控制通知
             if (!string.IsNullOrEmpty(push.DeviceId) && !string.Equals(push.DeviceId, deviceId, StringComparison.Ordinal))
                 return;
@@ -90,7 +91,7 @@ namespace MyVerseXRSDK
         }
         private void OnSelected(int code, byte[] data)
         {
-            if (CanAccept(code) && ProtocolMapper.TryParse(global::DirectorSelected.Parser, data, out var push, session.Log))
+            if (CanAccept(code) && ProtocolMapper.TryParse(DirectorSelected.Parser, data, out var push, session.Log))
                 session.ReceiveSelection(new DirectorSelection(push.DeviceId, push.IsPrimary, push.Slot, push.DurationSec));
         }
 

@@ -33,7 +33,7 @@ MVXRSDK.Create(SdkOptions) → SdkClient
 | `com.unity.nuget.newtonsoft-json` | `3.0.2` |
 | `com.unity.render-pipelines.universal` | `14.0.11` |
 
-可将完整包目录放到工程 `Packages/` 下，或通过 Package Manager 的本地 `package.json` 导入。使用 Git 分发时锁定**实际已发布**的 tag/commit；本地版本变更不代表远端已发布。不要同时保留旧 SDK DLL 或拷贝到 Assets 的旧脚本。
+可将完整包目录放到工程 `Packages/` 下，或通过 Package Manager 的本地 `package.json` 导入。使用 Git 分发（`https://github.com/lucas-hai/myverseXRSDK.git`）时：填 `#main` 可在 Package Manager 中点 **Update** 跟进 4.x 最新版，填 `#release/3.x` 可留在 3.x 跟进热修（不升 4.x），封版项目则锁定**实际已发布**的 `#vX.Y.Z` tag（本地版本变更不代表远端已发布）。不要同时保留旧 SDK DLL 或拷贝到 Assets 的旧脚本。
 
 开发包直接打开 `Samples/EditorDemos/Scenes/`，不在同一工程重复导入；否则会出现同名示例程序集。发布脚本在临时分发副本中转换为 `Samples~/EditorDemos`，分发包通过 Package Manager 的 **Editor Integration Demos** 导入。七个场景分别展示连接、空间/设备、业务命令、直接WHIP、中控推流和跨场景；操作步骤见示例目录的README。旧联合Demo及其专用程序集已删除；升级时自行处理旧示例副本，避免其旧API调用参与编译。
 

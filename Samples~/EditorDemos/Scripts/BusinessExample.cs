@@ -11,7 +11,27 @@ namespace MyVerseXRSDK.EditorDemos
         public ControlConnectionMode connectionMode = ControlConnectionMode.ControlServer;
         public string controlServerUrl = "";
         [Header("独立远端录制命令")]
+        [Tooltip("录制目标类型：Device 为头显设备，Camera 为房间真实摄像头。")]
+        public RecordingTargetKind recordingTargetKind = RecordingTargetKind.Device;
+        [Tooltip("录制目标标识：Device 留空时默认使用本机 deviceId；Camera 填房间摄像头编号（如 1）。")]
         public string recordingTargetId = "";
+        [Min(1), Tooltip("录制时长（秒），服务端到时自动停止。")]
+        public int recordingDurationSeconds = 10;
+        [Tooltip("可选录制文件名（如 boss_closeup.mp4），留空不指定。")]
+        public string recordingFileName = "";
+        [Header("真实摄像头云台可选参数（不勾选则不传，保持原地直接录）")]
+        [Tooltip("勾选后随请求附带下方云台机位编号 Preset。")]
+        public bool useRecordingPreset;
+        [Range(0, 254), Tooltip("录前要转去的机位编号（0–254，0 为初始 #0 正中心）。")]
+        public int recordingPreset = 1;
+        [Tooltip("勾选后随请求附带下方延迟开录参数 Delay Seconds。")]
+        public bool useRecordingDelay;
+        [Tooltip("发出转位指令后多久开始录制：0 同时开录，>0 延迟秒数，-1 播控自动检测电机停稳瞬间开录。")]
+        public double recordingDelaySeconds = -1d;
+        [Tooltip("勾选后随请求附带下方录完归位开关 Reset After。")]
+        public bool useRecordingResetAfter;
+        [Tooltip("本段采集完后是否自动归位回 #0 场地正中心（勾选上方开关时显式 false 也会透传）。")]
+        public bool recordingResetAfter = true;
         public SdkClient Client { get; private set; }
         public OperationHandle LastOperation { get; private set; }
 
@@ -55,14 +75,29 @@ namespace MyVerseXRSDK.EditorDemos
             if (Client != null && Client.State == SdkClientState.Running) return true;
             Debug.Log("请先启动客户端；业务命令只在显式调用时发送。", this); return false;
         }
-        /// <summary>显式请求目标远端录制10秒；成功不代表文件完成，在途时返回null。</summary>
+        /// <summary>显式请求目标远端限时录制；成功不代表文件完成，在途时返回null。</summary>
         public OperationHandle StartRecording()
         {
             if (!CanSend()) return null;
             var owner = Client;
-            LastOperation = Client.Recording.Start(new RecordingRequest
-            { TargetId = string.IsNullOrWhiteSpace(recordingTargetId) ? deviceId : recordingTargetId, DurationSeconds = 10 }, result => OnResult(owner, result));
+            LastOperation = Client.Recording.Start(BuildRecordingRequest(), result => OnResult(owner, result));
             return LastOperation;
+        }
+        private RecordingRequest BuildRecordingRequest()
+        {
+            string targetId = string.IsNullOrWhiteSpace(recordingTargetId) && recordingTargetKind == RecordingTargetKind.Device
+                ? deviceId
+                : recordingTargetId;
+            return new RecordingRequest
+            {
+                TargetKind = recordingTargetKind,
+                TargetId = targetId,
+                DurationSeconds = recordingDurationSeconds,
+                FileName = string.IsNullOrWhiteSpace(recordingFileName) ? null : recordingFileName,
+                Preset = useRecordingPreset ? recordingPreset : (int?)null,
+                DelaySeconds = useRecordingDelay ? recordingDelaySeconds : (double?)null,
+                ResetAfter = useRecordingResetAfter ? recordingResetAfter : (bool?)null
+            };
         }
         private void OnResult(SdkClient owner, OperationResult result)
         {

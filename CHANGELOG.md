@@ -6,6 +6,13 @@
 
 ---
 
+## [4.0.0-preview.5] - 2026-12-02
+
+- 远端录制新增真实摄像头云台可选参数：`RecordingRequest` 增加 `Preset`（`int?`，`0–254`，`0` 为 `#0` 正中心）、`DelaySeconds`（`double?`，对应协议 `delaySec`：`0` 同时开录、`> 0` 延迟秒数、`-1` 播控自动检测电机停稳即录）、`ResetAfter`（`bool?`，录完是否自动归位 `#0` 正中心）。未传（`null`）时不写入 Protobuf `optional` 存在位（维持原地直接录），显式传 `0` 或 `false` 均完整透传；本地拦截越界预置位与非法延迟并以 `InvalidArgument` 拒绝。
+- 同步更新 `03_Business` 示例场景与 `BusinessExample` Inspector 配置，支持在编辑器直接配置设备/真实摄像头录制目标与云台可选参数。
+- 同步通用 Protobuf 生成文件（`Logic.cs` / `Ws.cs` 收归 `MyVerseXRSDK.Protocol` 命名空间），完成内部传输与消息映射适配，公开业务契约保持兼容。
+- 随包文档补充双大版本轨道说明：`#main` 持续跟进 4.x 最新版，`#release/3.x` 供旧工程持续跟进 3.x 热修。
+
 ## [4.0.0-preview.4] - 2026-11-30
 
 - 加固推流状态机防重入：`StreamSessionController` 在源准备（`beginning`）、握手（`Starting`）、推流（`Streaming`）、等待释放（`Stopping`）及恢复（`Recovering`）期间收到相同 `whipUrl` 一律视为续期幂等忽略，避免重复建连或误清自动相机源。

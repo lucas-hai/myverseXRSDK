@@ -1,5 +1,6 @@
 using System;
 using Google.Protobuf;
+using MyVerseXRSDK.Protocol;
 using Newtonsoft.Json.Linq;
 
 namespace MyVerseXRSDK

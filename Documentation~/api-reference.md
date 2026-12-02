@@ -134,9 +134,9 @@ OperationHandle RecordingService.Start(RecordingRequest request, Action<Operatio
 | 请求 | 字段与默认值 |
 |---|---|
 | DirectorRequest | `Source=null`（无相机时保持空协议值）；`Lenses=1`；`DurationSeconds=10`；`Record=false`；`FileName=null`；`AutoCamera=null` |
-| RecordingRequest | `TargetKind=Device`（另有Camera）；`TargetId` 必填；`DurationSeconds=60`；`FileName=null` |
+| RecordingRequest | `TargetKind=Device`（另有Camera）；`TargetId` 必填；`DurationSeconds=60`；`FileName=null`；`Preset=null`；`DelaySeconds=null`；`ResetAfter=null` |
 
-导演镜头数至少1，导演/录制时长为正。AutoCamera 为借用，只有 Source 空或 unity 时合法。`DirectorRequest.FileName`仅在Record=true时有意义，协议约定填写不含扩展名的名称（如`business-record`）；SDK原样透传，不增删后缀，不保证服务端兼容带扩展名的输入。录制按 TargetKind+TargetId 互斥，不同目标可并发。
+导演镜头数至少1，导演/录制时长为正。AutoCamera 为借用，只有 Source 空或 unity 时合法。`DirectorRequest.FileName`仅在Record=true时有意义，协议约定填写不含扩展名的名称（如`business-record`）；SDK原样透传，不增删后缀，不保证服务端兼容带扩展名的输入。录制按 TargetKind+TargetId 互斥，不同目标可并发。真实摄像头录像可按需附带云台参数（保持 `null` 则不写入协议字段，维持原地直接录制）：`Preset` 为 `0–254`（`0` 为初始 `#0` 正中心）；`DelaySeconds` 对应协议 `delaySec`（`0` 发出转位指令同时开录，`> 0` 等待对应秒数后开录，`-1` 播控自动检测电机停稳瞬间开录）；`ResetAfter` 控制本段采集完后是否自动归位 `#0` 正中心（显式传 `false` 也会透传）。
 
 `OperationHandle`：RequestId、TargetId、IsCompleted、Outcome，`void Cancel()`。Cancel 不能撤销远端动作。
 

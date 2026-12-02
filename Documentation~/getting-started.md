@@ -12,7 +12,11 @@
 
 ## 2. 安装并找到示例（二选一）
 
-- **使用分发包的业务工程：** 打开 Unity 的 **Package Manager**（Window 菜单下，部分版本在 Package Management 子菜单）。从 `+` 菜单选 **Install/Add package from git URL**，填包仓 URL 并锁定已发布的标签。本版本的安装地址为 `https://github.com/lucas-hai/myverseXRSDK.git#v4.0.0-preview.4`，以包仓出现该标签为准；发布前可用 **Install/Add package from tarball** 导入本地 `.tgz`。也可以选择 **Install/Add package from disk**，指向分发包的 `package.json`。等编译完成，在 **MyVerse XR SDK → Samples → Editor Integration Demos → Import** 导入示例。到 Project 的 `Assets/Samples/` 下，打开导入副本的 `Scenes/01_Connection.unity`。
+- **使用分发包的业务工程：** 打开 Unity 的 **Package Manager**（Window 菜单下，部分版本在 Package Management 子菜单）。从 `+` 菜单选 **Install/Add package from git URL**，按版本策略填入包仓地址：
+  - **锁定当前版本：** `https://github.com/lucas-hai/myverseXRSDK.git#v4.0.0-preview.5`（以包仓出现该标签为准；发布前可用 **Install/Add package from tarball** 导入本地 `.tgz`）。
+  - **持续跟进 4.x 最新版：** `https://github.com/lucas-hai/myverseXRSDK.git#main`（后续有新版本时，在 Package Manager 选中本包点 **Update** 即可更新）。
+  - **旧项目留在 3.x 跟进热修：** `https://github.com/lucas-hai/myverseXRSDK.git#release/3.x`（或锁定 `#v3.3.3`，切勿省略 `#...` 否则默认拉取 4.x）。
+  - 也可以选择 **Install/Add package from disk**，指向分发包的 `package.json`。等编译完成，在 **MyVerse XR SDK → Samples → Editor Integration Demos → Import** 导入示例。到 Project 的 `Assets/Samples/` 下，打开导入副本的 `Scenes/01_Connection.unity`。
 - **已经打开本仓库的开发工程：** 包已嵌入，不再安装也不再 Import。直接打开 `Packages/com.myverse.xrsdk/Samples/EditorDemos/Scenes/01_Connection.unity`。开发目录是 `Samples`，分发包里是 `Samples~`；前者已参与编译，再拷贝一份可能会出现同名程序集。
 
 **安装检查：** Package Manager 中能看到 `MyVerse XR SDK`，Console 没有红色编译错误，打开 01 后能选到带 `ConnectionExample` 的对象。做这个 Editor 示例不需要头显或 PICO 插件。若弹出“SDK 验证”面板，那是**开发者平台地块工具**的凭据验证，不是把设备拉进中控房间的登录窗口。

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using Google.Protobuf;
+using MyVerseXRSDK.Protocol;
 using UnityEngine;
 
 namespace MyVerseXRSDK
