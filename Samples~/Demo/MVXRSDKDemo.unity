@@ -1549,8 +1549,8 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: 
   initMode: 1
-  deviceId: luohai1
-  controlServerAddress: http://192.168.1.205:7015
+  deviceId: DEMO-DEVICE-001
+  controlServerAddress: http://192.168.1.50:7015
   initOnStart: 1
   xrOffsetNode: {fileID: 794924890}
   selfNode: {fileID: 420374101}
@@ -1561,6 +1561,12 @@ MonoBehaviour:
   recordFileNamePrefix: mvxrsdk_demo
   recordRealCamera: 0
   recordCameraId: 
+  recordUsePreset: 0
+  recordPreset: 1
+  recordUseDelaySec: 0
+  recordDelaySec: -1
+  recordUseResetAfter: 0
+  recordResetAfter: 1
   directorCamera: {fileID: 420925679}
   directorSource: unity
   directorLenses: 1

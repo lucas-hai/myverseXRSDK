@@ -1,5 +1,6 @@
 using System;
 using MyVerseXRSDK;
+using MyVerseXRSDK.Protocol;
 using MyVerseXRSDK.Streaming;
 using UnityEngine;
 
@@ -77,8 +78,26 @@ public sealed class MVXRSDKDemo : MonoBehaviour
     [Tooltip("true=真实摄像头(用 CameraId)；false=Pico 设备(用 deviceId)。一般留 false。")]
     public bool recordRealCamera = false;
 
-    [Tooltip("RealCamera=true 时使用的 CameraId。")]
+    [Tooltip("RealCamera=true 时使用的 CameraId（如 1 表示房间第 1 台摄像头）。")]
     public string recordCameraId = "";
+
+    [Tooltip("勾选后随请求附带云台机位编号 Preset；不勾选则不传（原地直接录）。")]
+    public bool recordUsePreset = false;
+
+    [Range(0, 254), Tooltip("录前要转去的机位编号（0–254，0 为初始 #0 正中心；需勾选 recordUsePreset）。")]
+    public int recordPreset = 1;
+
+    [Tooltip("勾选后随请求附带云台延迟开录秒数 DelaySec；不勾选则不传。")]
+    public bool recordUseDelaySec = false;
+
+    [Tooltip("发出转位指令后多久开始录制：0 同时开录，>0 延迟秒数，-1 播控自动检测电机停稳瞬间开录（需勾选 recordUseDelaySec）。")]
+    public double recordDelaySec = -1d;
+
+    [Tooltip("勾选后随请求附带录完归位开关 ResetAfter；不勾选则不传。")]
+    public bool recordUseResetAfter = false;
+
+    [Tooltip("本段采集完后是否自动归位回 #0 场地正中心（需勾选 recordUseResetAfter，显式 false 也会透传）。")]
+    public bool recordResetAfter = true;
 
     [Header("切镜（按 D 走中控真链路）")]
     [Tooltip("被选中后要推的相机。URP Render Type=Base；enabled 默认 false。")]
@@ -345,10 +364,13 @@ public sealed class MVXRSDKDemo : MonoBehaviour
             DurationSec  = recordDurationSec,
             FileName     = fileName,
             PicoDeviceId = deviceId,   // pb 字段名沿用历史命名 PicoDeviceId，但传入 v2 后的 deviceId
+            Preset       = recordUsePreset ? recordPreset : (int?)null,
+            DelaySec     = recordUseDelaySec ? recordDelaySec : (double?)null,
+            ResetAfter   = recordUseResetAfter ? recordResetAfter : (bool?)null,
         };
         m_RecordRequestPending = true;
         MVXRSDK.StartRecord(opts);
-        Debug.Log($"[MVXRSDKDemo] StartRecord 已发起 fileName={fileName} duration={recordDurationSec}s realCamera={recordRealCamera}");
+        Debug.Log($"[MVXRSDKDemo] StartRecord 已发起 fileName={fileName} duration={recordDurationSec}s realCamera={recordRealCamera} preset={opts.Preset} delaySec={opts.DelaySec} resetAfter={opts.ResetAfter}");
     }
 
     private void OnRecordResult(MVXRSDKErrorCode code, string errMsg)

@@ -1,5 +1,6 @@
 using System.Collections;
 using Google.Protobuf;
+using MyVerseXRSDK.Protocol;
 using UnityEngine;
 
 namespace MyVerseXRSDK
@@ -271,10 +272,10 @@ namespace MyVerseXRSDK
         }
 
         /// <summary>构造 pb 请求（纯函数，单测入口）。fileName 仅 record=true 时有意义，SDK 原样透传。</summary>
-        internal static global::DirectorInsert.Types.Request BuildDirectorInsertRequest(
+        internal static DirectorInsert.Types.Request BuildDirectorInsertRequest(
             string source, int lenses, int durationSec, bool record, string fileName = "")
         {
-            return new global::DirectorInsert.Types.Request
+            return new DirectorInsert.Types.Request
             {
                 Source = source ?? string.Empty,
                 Lenses = lenses,
@@ -294,7 +295,7 @@ namespace MyVerseXRSDK
                 MVXRSDK.RaiseDirectorRequestResult(false);
                 return;
             }
-            if (!SocketSystem.TryParse<global::DirectorInsert.Types.Response>(buffer, out var resp, "Stream.DirectorInsertResp"))
+            if (!SocketSystem.TryParse<DirectorInsert.Types.Response>(buffer, out var resp, "Stream.DirectorInsertResp"))
             {
                 s_PendingAutoCamera = null;
                 MVXRSDK.RaiseDirectorRequestResult(false);
@@ -327,7 +328,7 @@ namespace MyVerseXRSDK
                 return;
             }
 
-            if (!SocketSystem.TryParse<global::NotifyLive>(buffer, out var notify, "Stream.NotifyLive")) return;
+            if (!SocketSystem.TryParse<NotifyLive>(buffer, out var notify, "Stream.NotifyLive")) return;
 
             // 仅响应发往本机（或未指定 deviceId）的 NotifyLive，防止广播串台触发误建连/误停流
             if (!string.IsNullOrEmpty(notify.DeviceId) &&
@@ -610,7 +611,7 @@ namespace MyVerseXRSDK
                 MVXRSDKLog.Warning($"StreamManager: 收到 DirectorSelectedPush errorCode={errorCode}");
                 return;
             }
-            if (!SocketSystem.TryParse<global::DirectorSelected>(buffer, out var msg, "Stream.DirectorSelected")) return;
+            if (!SocketSystem.TryParse<DirectorSelected>(buffer, out var msg, "Stream.DirectorSelected")) return;
             MVXRSDKLog.Info($"StreamManager: 收到 DirectorSelected deviceId={msg.DeviceId} isPrimary={msg.IsPrimary} slot={msg.Slot} duration={msg.DurationSec}");
             MVXRSDK.RaiseDirectorSelected(msg.DeviceId, msg.IsPrimary, msg.Slot, msg.DurationSec);
         }

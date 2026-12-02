@@ -2,6 +2,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using Google.Protobuf;
+using MyVerseXRSDK.Protocol;
 using UnityEngine;
 
 namespace MyVerseXRSDK
@@ -91,7 +92,7 @@ namespace MyVerseXRSDK
                 MVXRSDKLog.Warning($"BusinessManager OnDeviceGameStartPush errorCode: {errorCode}");
                 return;
             }
-            if (!SocketSystem.TryParse<global::DeviceGameStartPush>(buffer, out var msg, "Business.DeviceGameStart")) return;
+            if (!SocketSystem.TryParse<DeviceGameStartPush>(buffer, out var msg, "Business.DeviceGameStart")) return;
 
             // 仅目标设备响应：推送的是「应开始游戏的设备 SN」，非本机直接忽略
             if (msg.DeviceId != MVXRSDK.DeviceId) return;

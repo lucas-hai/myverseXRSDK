@@ -9,8 +9,8 @@ namespace MyVerseXRSDK
     }
 
     /// <summary>
-    /// 启动录屏的参数集，对应 pb StartRecord.Types.Request 的 5 个字段。
-    /// 所有字段由游戏侧传入，SDK 仅做参数转发不做实际录制。
+    /// 启动录屏的参数集，对应 pb StartRecord.Types.Request 的 5 个基础字段 + 3 个云台可选字段。
+    /// 所有字段由游戏侧传入，SDK 仅做参数校验与转发，不做实际录制。
     /// </summary>
     public sealed class StartRecordOptions
     {
@@ -28,6 +28,15 @@ namespace MyVerseXRSDK
 
         /// <summary>Pico 设备 ID（RealCamera=false 时使用）。</summary>
         public string PicoDeviceId = string.Empty;
+
+        /// <summary>可选：录前要转去的机位编号（0–254，0 为初始 #0 正中心；null 表示不传且不移动云台）。</summary>
+        public int? Preset;
+
+        /// <summary>可选：发出转位指令后多久开始录制（0 同时开录，&gt;0 延迟秒数，-1 播控自动检测电机停稳瞬间开录；null 表示不传）。</summary>
+        public double? DelaySec;
+
+        /// <summary>可选：本段采集完成后是否自动归位回 #0 场地正中心（null 表示不传，显式 false 也会透传）。</summary>
+        public bool? ResetAfter;
     }
 
     /// <summary>

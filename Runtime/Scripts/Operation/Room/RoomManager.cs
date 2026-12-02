@@ -2,8 +2,9 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using Google.Protobuf;
+using MyVerseXRSDK.Protocol;
 using UnityEngine;
-using static Login.Types;
+using static MyVerseXRSDK.Protocol.Login.Types;
 
 namespace MyVerseXRSDK
 {

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using Google.Protobuf;
+using MyVerseXRSDK.Protocol;
 
 namespace MyVerseXRSDK
 {
@@ -40,6 +41,12 @@ namespace MyVerseXRSDK
                 return;
             }
 
+            if (!ValidateOptionalMotion(opts, out string invalidReason))
+            {
+                OnResult?.Invoke(MVXRSDKErrorCode.RecordInvalidOptions, invalidReason);
+                return;
+            }
+
             string targetKey = BuildTargetKey(opts);
             if (m_PendingKeys.Contains(targetKey))
             {
@@ -55,15 +62,7 @@ namespace MyVerseXRSDK
                 return;
             }
 
-            // 构造 pb StartRecord.Request
-            var req = new global::StartRecord.Types.Request
-            {
-                RealCamera   = opts.RealCamera,
-                CameraId     = opts.CameraId ?? string.Empty,
-                Duration     = opts.DurationSec,
-                FileName     = opts.FileName ?? string.Empty,
-                PicoDeviceId = opts.PicoDeviceId ?? string.Empty
-            };
+            var req = BuildRequest(opts);
 
             m_PendingKeys.Add(targetKey);
             MVXRSDKLog.Info($"RecordModule: 发起 StartRecord fileName={req.FileName} duration={req.Duration}s realCamera={req.RealCamera}");
@@ -71,6 +70,45 @@ namespace MyVerseXRSDK
             // 闭包捕获 targetKey：多目标并发在途时，应答回来须精确移除对应目标（不能清全局标志）
             m_SendRequest(MessageType.CS_START_RECORD, req.ToByteString(),
                 (code, buffer) => OnStartResponse(targetKey, code, buffer));
+        }
+
+        private static bool ValidateOptionalMotion(StartRecordOptions opts, out string invalidReason)
+        {
+            if (opts.Preset.HasValue && (opts.Preset.Value < 0 || opts.Preset.Value > 254))
+            {
+                MVXRSDKLog.Warning($"RecordModule: Preset 超出有效范围 [0, 254]，拒绝 StartRecord preset={opts.Preset.Value}");
+                invalidReason = "preset must be in 0..254";
+                return false;
+            }
+            if (opts.DelaySec.HasValue)
+            {
+                double delay = opts.DelaySec.Value;
+                if (double.IsNaN(delay) || double.IsInfinity(delay) || (delay < 0d && delay != -1d))
+                {
+                    MVXRSDKLog.Warning($"RecordModule: DelaySec 非法（须 >= 0 或为 -1），拒绝 StartRecord delaySec={delay}");
+                    invalidReason = "delaySec must be >= 0 or -1";
+                    return false;
+                }
+            }
+            invalidReason = string.Empty;
+            return true;
+        }
+
+        private static Protocol.StartRecord.Types.Request BuildRequest(StartRecordOptions opts)
+        {
+            var req = new Protocol.StartRecord.Types.Request
+            {
+                RealCamera   = opts.RealCamera,
+                CameraId     = opts.CameraId ?? string.Empty,
+                Duration     = opts.DurationSec,
+                FileName     = opts.FileName ?? string.Empty,
+                PicoDeviceId = opts.PicoDeviceId ?? string.Empty
+            };
+            // 仅在显式赋值时写入 proto3 optional 字段，未传时不占用存在位
+            if (opts.Preset.HasValue) req.Preset = opts.Preset.Value;
+            if (opts.DelaySec.HasValue) req.DelaySec = opts.DelaySec.Value;
+            if (opts.ResetAfter.HasValue) req.ResetAfter = opts.ResetAfter.Value;
+            return req;
         }
 
         /// <summary>
@@ -98,7 +136,7 @@ namespace MyVerseXRSDK
             }
 
             // 解析 pb StartRecord.Response
-            if (!SocketSystem.TryParse<global::StartRecord.Types.Response>(buffer, out var resp, "Record.StartRecordResp"))
+            if (!SocketSystem.TryParse<Protocol.StartRecord.Types.Response>(buffer, out var resp, "Record.StartRecordResp"))
             {
                 OnResult?.Invoke(MVXRSDKErrorCode.RecordParseFailed, "protobuf parse failed");
                 return;

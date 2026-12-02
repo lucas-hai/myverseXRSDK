@@ -6,6 +6,17 @@
 
 ---
 
+## [3.3.3] - 2026-12-02
+
+### Added
+- **录屏请求云台机位可选参数支持**：`StartRecordOptions` 新增 `Preset`（`int?`，`0–254`，`0` 为初始 `#0` 正中心）、`DelaySec`（`double?`，`0` 同时开录、`> 0` 延迟秒数、`-1` 播控自动检测电机停稳即录）、`ResetAfter`（`bool?`，录完是否自动归位 `#0` 正中心）。未传（`null`）时不写入 Protobuf `optional` 存在位（维持原地直接录），显式传 `0` 或 `false` 均完整透传；本地拦截越界预置位与非法延迟并以 `RecordInvalidOptions` 回调拒绝，不发网络包、不占在途槽位。同步更新 `Samples/Demo` 场景与 `MVXRSDKDemo` Inspector 配置。
+- **双大版本轨道更新说明**：`README.md` 与 `Documentation~/index.md` 补充 `#release/3.x` 分支轨道安装与一键 Update 指南，避免 3.x 业务工程误拉取 `main`（4.x）。
+
+### Changed
+- **同步通用 Protobuf 定义**：更新 `Logic.cs` / `Ws.cs` 并适配 `MyVerseXRSDK.Protocol` 命名空间，对外业务接口（`MVXRSDK` 静态门面与参数类型）保持不变；清理示例场景中的现场设备标识与内网地址默认值。
+
+---
+
 ## [3.3.2] - 2026-11-30
 
 ### Fixed

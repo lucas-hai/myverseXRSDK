@@ -3,7 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
 using Google.Protobuf;
-using Protobuf;
+using MyVerseXRSDK.Protocol;
 using UnityEngine;
 
 namespace MyVerseXRSDK

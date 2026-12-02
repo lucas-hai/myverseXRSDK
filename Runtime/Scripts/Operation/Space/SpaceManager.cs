@@ -1,4 +1,5 @@
 using Google.Protobuf;
+using MyVerseXRSDK.Protocol;
 using UnityEngine;
 using System.Collections.Generic;
 

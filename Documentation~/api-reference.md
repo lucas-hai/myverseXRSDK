@@ -497,7 +497,7 @@ public static void StartRecord(StartRecordOptions opts)
 
 | 参数 | 类型 | 含义 |
 |---|---|---|
-| `opts` | `StartRecordOptions`（字段见第 7 章） | 录屏参数集，对应 pb `StartRecord.Request` 5 字段 |
+| `opts` | `StartRecordOptions`（字段见第 7 章） | 录屏参数集，对应 pb `StartRecord.Request` 5 个基础字段 + 3 个云台可选字段 |
 
 - **返回值**：无。 **异常**：无显式抛出。
 - **约束**：限时模式由 `opts.DurationSec` 控制，服务端到时自动停止；**本期无 StopRecord 接口**（`MVXRSDK.Stream.cs:65-66`）。SDK 未初始化时拒绝并以 `OnRecordResult(NotInitialized)` 反馈（`StreamManager.cs:201-207`）。
@@ -962,7 +962,7 @@ MVXRSDK.SendDirectorRequest(opts, myCamera);
 
 ### 7.5 StartRecordOptions（录屏启动参数）
 
-`sealed class`，启动录屏的参数集，对应 pb `StartRecord.Types.Request` 的 5 个字段。所有字段由游戏侧传入，SDK 仅做参数转发不做实际录制（`StreamDefine.cs:11-31`）。
+`sealed class`，启动录屏的参数集，对应 pb `StartRecord.Types.Request` 的 5 个基础字段 + 3 个云台可选字段。所有字段由游戏侧传入，SDK 仅做参数校验与转发，不做实际录制（`StreamDefine.cs:11-40`）。
 
 定义：`public sealed class StartRecordOptions`（`StreamDefine.cs:15`）。
 
@@ -973,8 +973,11 @@ MVXRSDK.SendDirectorRequest(opts, myCamera);
 | `DurationSec` | `int` | `0` | 录制时长（秒），到时由服务端自动停止 | `StreamDefine.cs:24` |
 | `FileName` | `string` | `string.Empty` | 录制文件名（不含扩展名） | `StreamDefine.cs:27` |
 | `PicoDeviceId` | `string` | `string.Empty` | Pico 设备 ID（`RealCamera=false` 时使用） | `StreamDefine.cs:30` |
+| `Preset` | `int?` | `null` | 可选：录前要转去的机位编号（`0–254`，`0` 为初始 `#0` 正中心；`null` 表示不传且不移动云台） | `StreamDefine.cs:33` |
+| `DelaySec` | `double?` | `null` | 可选：发出转位指令后多久开始录制（`0` 同时开录，`> 0` 延迟秒数，`-1` 播控自动检测电机停稳瞬间开录；`null` 表示不传） | `StreamDefine.cs:36` |
+| `ResetAfter` | `bool?` | `null` | 可选：本段采集完后是否自动归位回 `#0` 正中心（`null` 表示不传，显式传 `false` 也会透传） | `StreamDefine.cs:39` |
 
-> `RealCamera` 决定 `CameraId` 与 `PicoDeviceId` 二选一生效。
+> `RealCamera` 决定 `CameraId` 与 `PicoDeviceId` 二选一生效；`Preset` 超出 `0–254` 或 `DelaySec` 非有限且既非 `-1` 也小于 `0` 时，SDK 在本地以 `RecordInvalidOptions` 拒绝，不发出网络请求。
 
 ---
 

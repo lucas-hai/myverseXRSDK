@@ -28,7 +28,17 @@ MyVerse XR SDK 是一套用于 XR（扩展现实）多人协作的 Unity 工具�
 
 ## 2. 安装与依赖
 
-### 2.1 安装（嵌入式 UPM 包）
+### 2.1 安装与更新（Git URL 或嵌入式 UPM 包）
+
+**方式一：Git URL 安装（推荐）**
+
+在 Package Manager 左上角 `+` → **Add package from git URL**（或编辑 `Packages/manifest.json`）：
+
+- **持续跟进 3.x 最新热修**：`https://github.com/lucas-hai/myverseXRSDK.git#release/3.x`（后续发布新 3.x 补丁后，在 Package Manager 选中本包点击 **Update** 即可升级，不会误升至不兼容的 4.x）。
+- **封版锁死指定小版本**：`https://github.com/lucas-hai/myverseXRSDK.git#v3.3.3`。
+- **注意**：切勿使用不带 `#...` 的裸仓库地址，裸地址默认拉取 `main`（4.x）。
+
+**方式二：本地嵌入式 UPM 包**
 
 把整个 `com.myverse.xrsdk/` 目录直接放到宿主 Unity 工程的 `Packages/` 文件夹下：
 
