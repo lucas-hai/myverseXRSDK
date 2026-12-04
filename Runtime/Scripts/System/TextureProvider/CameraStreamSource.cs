@@ -54,6 +54,11 @@ namespace MyVerseXRSDK
                 MVXRSDKLog.Error("CameraStreamSource.Attach: camera 或 targetRT 为 null");
                 return;
             }
+            if (!m_Camera.gameObject.activeInHierarchy)
+            {
+                MVXRSDKLog.Warning($"CameraStreamSource.Attach: 相机 {DisplayName} 所在节点未激活，跳过绑定（将维持黑帧）");
+                return;
+            }
             m_OriginalTarget = m_Camera.targetTexture;
             m_OriginalEnabled = m_Camera.enabled;
             m_AttachedTarget = targetRT;
@@ -93,12 +98,12 @@ namespace MyVerseXRSDK
         }
 
         /// <summary>
-        /// attach 期间每帧检查相机是否已被销毁（典型：场景卸载前业务未 ClearStreamSource）。
-        /// 销毁后自动让 TextureProviderSystem 清源推黑帧；Detach 时本 tick 随之摘除。
+        /// attach 期间每帧检查相机是否已被销毁或节点失活（典型：场景卸载/转场隐藏前业务未 ClearStreamSource）。
+        /// 失效后自动让 TextureProviderSystem 清源推黑帧并还原相机状态；Detach 时本 tick 随之摘除。
         /// </summary>
         private void SelfProtectTick()
         {
-            if (m_Camera != null) return;   // Unity null：未销毁则啥都不做
+            if (m_Camera != null && m_Camera.gameObject.activeInHierarchy) return;
             TextureProviderSystem.HandleSourceCameraDestroyed(this);
         }
 

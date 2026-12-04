@@ -81,6 +81,9 @@ namespace MyVerseXRSDK
         /// <summary>旧推流会话销毁后等待硬件编码器完全释放的冷却秒数；0 表示不等待。</summary>
         public float ReconnectCooldownSec = 0.5f;
 
+        /// <summary>建连后等待首个视频 RTP 包发出的超时判定（秒），用于早于服务端单轨截断前快速恢复；0 表示禁用。</summary>
+        public float FirstVideoPacketTimeoutSec = 1.5f;
+
         /// <summary>建连后视频轨连续无发送字节的超时判定（秒），超时后触发自动恢复；0 表示禁用。</summary>
         public float VideoStallTimeoutSec = 8f;
 

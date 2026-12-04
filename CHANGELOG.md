@@ -6,6 +6,17 @@
 
 ---
 
+## [3.3.4] - 2026-12-04
+
+### Fixed
+- **高频间歇推流原生统计泄漏与末段“有音无画”修复**：
+  - 修复 `WebRTCSystem.CollectStatsCoroutine` 未释放原生 `RTCStatsReport` 导致多轮切镜推流后 `WebRTC.Table` 与 C++ 统计快照持续累积泄漏的问题；停流时置空 PeerConnection 回调并安全回收在途 `GetStats` 结果。
+  - 将 `WebRTC.Update()` 提升至 `StreamManager` 域级常驻（`UnInitSDK` 统一停止），消除单会话销毁时早于 `VideoStreamTrack` `0.1s` 异步清理窗口停泵造成的渲染线程悬垂纹理缓冲；`Dispose` 时优先停用音视频轨道切断送帧以加速硬件编码器释放。
+  - 新增建连首帧视频出包快速探针（`StreamConfig.FirstVideoPacketTimeoutSec`，默认 `1.5s`）：首包发出前高频探测 `outbound-rtp(video)` 字节数，抢在接收端单轨收集截断前快速自愈重连。
+  - `CameraStreamSource` 与自动接源补充 `gameObject.activeInHierarchy` 激活层级校验，转场隐藏或停用相机节点时自动清源恢复黑帧。
+
+---
+
 ## [3.3.3] - 2026-12-02
 
 ### Added

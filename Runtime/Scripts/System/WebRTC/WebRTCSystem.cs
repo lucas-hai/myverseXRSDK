@@ -27,13 +27,15 @@ namespace MyVerseXRSDK
         public event Action<MVXRSDKErrorCode, string> OnFailed;
         public event Action<StreamStats> OnStatsUpdated;
 
+        private readonly bool m_OwnsUpdateLoop;
         private RTCPeerConnection m_PC;
         private VideoStreamTrack m_VideoTrack;
         private AudioStreamTrack m_AudioTrack;
-        // WebRTC.Update 协程：驱动 video track 的纹理上传，整个会话期间常驻
+        // WebRTC.Update 协程：仅独立构造时自管；由 StreamManager 创建时由域级协程常驻驱动
         private Coroutine m_WebRTCUpdateCo;
         // Stats 采集协程：连接建立后启动；每 StatsReportIntervalMs 调一次 GetStats()
         private Coroutine m_StatsCo;
+        private RTCStatsReportAsyncOperation m_PendingStatsOp;
         // 断流自愈协程：进入 Disconnected 时启动，DisconnectedSelfHealSec 秒内回 Connected 则取消，否则报 OnFailed
         private Coroutine m_SelfHealCo;
         // 握手期协程：NegotiateOffer 跑 CreateOffer + SDP munge + SetLocalDescription + 等 ICE gathering
@@ -44,8 +46,15 @@ namespace MyVerseXRSDK
         private long m_LastBytesSent;
         private float m_LastStatsTime;
         private ulong m_LastVideoBytes;
+        private float m_ConnectedAt = -1f;
         private float m_VideoStallSince = -1f;
+        private bool m_HasSentVideoBytes;
         private bool m_Disposed;
+
+        public WebRTCSystem(bool ownsUpdateLoop = true)
+        {
+            m_OwnsUpdateLoop = ownsUpdateLoop;
+        }
 
         // com.unity.webrtc 3.0.0-pre.8 H.264/VP8 编码器对 VideoStreamTrack 绑定 RT 的最小尺寸要求
         // （来自 native 异常 "Texture size is invalid. minWidth:145, maxWidth:4096 minHeight:49, maxHeight:4096"）
@@ -107,8 +116,11 @@ namespace MyVerseXRSDK
             // 把 H.264 排在第一位让 mediamtx 协商时优先选；SDP munge ForceH264Only 仍保留作强制兜底
             ApplyVideoCodecPreference();
 
-            // WebRTC.Update 协程必须每帧跑，否则 VideoStreamTrack 的纹理不会提交到 native 层
-            m_WebRTCUpdateCo = MonoSystem.Start_Coroutine(WebRTC.Update());
+            // WebRTC.Update 协程必须每帧跑；StreamManager 域级常驻时无需单会话重复起停
+            if (m_OwnsUpdateLoop)
+            {
+                m_WebRTCUpdateCo = MonoSystem.Start_Coroutine(WebRTC.Update());
+            }
             // 音频馈送：交给 AudioMixingSystem 接管 feeder GameObject 与音频线程驱动
             // 若业务侧未 push 任何 PCM，AudioMixingSystem 内部缓冲为空，track 持续静音
             AudioMixingSystem.AttachToTrack(m_AudioTrack);
@@ -393,6 +405,7 @@ namespace MyVerseXRSDK
             switch (state)
             {
                 case RTCPeerConnectionState.Connected:
+                    if (m_ConnectedAt < 0f) m_ConnectedAt = Time.realtimeSinceStartup;
                     // 连接建立后启动 Stats 采集；幂等：已运行则不重启
                     if (m_StatsCo == null)
                     {
@@ -479,17 +492,29 @@ namespace MyVerseXRSDK
 
         private IEnumerator CollectStatsCoroutine()
         {
-            // 等首次间隔——刚 Connected 时 remote-inbound 还没回报，先等一拍再采
+            // 等首次间隔——首包发出前高频探测，确保在服务端单轨截断（默认 2.0s）前捕获硬编首帧阻塞
             while (!m_Disposed && m_PC != null)
             {
                 int intervalMs = StreamConfig.Active.StatsReportIntervalMs;
                 if (intervalMs < 100) intervalMs = 100;
-                yield return new WaitForSecondsRealtime(intervalMs / 1000f);
+                float reportIntervalSec = intervalMs / 1000f;
+                float firstPacketSec = StreamConfig.Active.FirstVideoPacketTimeoutSec;
+                float pollSec = (!m_HasSentVideoBytes && firstPacketSec > 0f)
+                    ? Mathf.Min(0.25f, reportIntervalSec)
+                    : reportIntervalSec;
+
+                yield return new WaitForSecondsRealtime(pollSec);
                 if (m_Disposed || m_PC == null) yield break;
 
                 var op = m_PC.GetStats();
+                m_PendingStatsOp = op;
                 yield return op;
-                if (m_Disposed) yield break;
+                if (ReferenceEquals(m_PendingStatsOp, op)) m_PendingStatsOp = null;
+                if (m_Disposed)
+                {
+                    op.Value?.Dispose();
+                    yield break;
+                }
 
                 if (op.IsError)
                 {
@@ -497,17 +522,22 @@ namespace MyVerseXRSDK
                     continue;
                 }
 
-                var snapshot = BuildStreamStats(op.Value);
-                if (m_Disposed) yield break;
-                try { OnStatsUpdated?.Invoke(snapshot); }
-                catch (Exception ex) { MVXRSDKLog.Warning($"WebRTCSystem: stats subscriber threw {ex.Message}"); }
+                // 必须显式 Dispose 原生 RTCStatsReport，否则 WebRTC.Table 与 C++ 统计快照将跨会话持续泄漏
+                using (var report = op.Value)
+                {
+                    if (report == null) continue;
+                    if (!TryBuildStreamStats(report, reportIntervalSec, out var snapshot)) continue;
+                    if (m_Disposed) yield break;
+                    try { OnStatsUpdated?.Invoke(snapshot); }
+                    catch (Exception ex) { MVXRSDKLog.Warning($"WebRTCSystem: stats subscriber threw {ex.Message}"); }
+                }
             }
         }
 
-        private StreamStats BuildStreamStats(RTCStatsReport report)
+        private bool TryBuildStreamStats(RTCStatsReport report, float reportIntervalSec, out StreamStats s)
         {
-            var s = new StreamStats { Timestamp = Time.realtimeSinceStartup };
-            if (report == null) return s;
+            s = new StreamStats { Timestamp = Time.realtimeSinceStartup };
+            if (report == null) return false;
 
             ulong videoBytes = 0;
             foreach (var kv in report.Stats)
@@ -537,6 +567,27 @@ namespace MyVerseXRSDK
                     if (pair.currentRoundTripTime > 0)
                         s.RttMs = pair.currentRoundTripTime * 1000.0;
                 }
+            }
+
+            if (videoBytes > 0)
+            {
+                m_HasSentVideoBytes = true;
+            }
+            else if (!m_HasSentVideoBytes && m_ConnectedAt > 0f)
+            {
+                float firstPacketSec = StreamConfig.Active.FirstVideoPacketTimeoutSec;
+                if (firstPacketSec > 0f && s.Timestamp - m_ConnectedAt >= firstPacketSec)
+                {
+                    MVXRSDKLog.Warning($"WebRTCSystem: 建连后 {firstPacketSec:F1}s 内视频轨 0 字节发送（可能硬编首帧阻塞），触发快速重建");
+                    OnFailed?.Invoke(MVXRSDKErrorCode.ConnectionLost, $"video first packet timeout ({firstPacketSec:F1}s)");
+                    return false;
+                }
+            }
+
+            // 首包高频探测期间未满常规上报间隔时，不提前刷新瞬时码率窗口或重复派发对外事件
+            if (m_LastStatsTime > 0f && s.Timestamp - m_LastStatsTime < reportIntervalSec - 0.02f)
+            {
+                return false;
             }
 
             // 检测"只有音频没有视频"：视频发送字节长期不增长则上报可恢复错误触发自动重建
@@ -571,16 +622,26 @@ namespace MyVerseXRSDK
             }
             m_LastBytesSent = s.BytesSent;
             m_LastStatsTime = s.Timestamp;
-            return s;
+            return true;
+        }
+
+        private static IEnumerator DisposePendingStatsWhenDone(RTCStatsReportAsyncOperation pending, Coroutine delayedUpdateStop)
+        {
+            if (pending != null)
+            {
+                yield return pending;
+                pending.Value?.Dispose();
+            }
+            if (delayedUpdateStop != null)
+            {
+                // 等待超过 VideoStreamTrack.Dispose 的 0.1s 延迟释放窗口后再停止独立 update 协程
+                yield return new WaitForSecondsRealtime(0.2f);
+                MonoSystem.Stop_Coroutine(delayedUpdateStop);
+            }
         }
 
         private void StopCoroutines()
         {
-            if (m_WebRTCUpdateCo != null)
-            {
-                MonoSystem.Stop_Coroutine(m_WebRTCUpdateCo);
-                m_WebRTCUpdateCo = null;
-            }
             if (m_StatsCo != null)
             {
                 MonoSystem.Stop_Coroutine(m_StatsCo);
@@ -608,10 +669,30 @@ namespace MyVerseXRSDK
             if (m_Disposed) return;
             m_Disposed = true;
 
-            // 顺序：feeder → 协程 → 显式 Close PC → tracks/PC Dispose
-            // 避免音频线程访问已 dispose 的 track；Close 让 native 层先停止数据流，再 Dispose 句柄
+            // 顺序：解绑音频与回调 → 停用双轨切断送帧 → 停业务协程 → Close PC → Dispose 句柄 → 回收在途 Stats/独立 Update
             AudioMixingSystem.DetachFromTrack();
+            if (m_PC != null)
+            {
+                m_PC.OnConnectionStateChange = null;
+                m_PC.OnIceConnectionChange = null;
+                m_PC.OnIceCandidate = null;
+            }
+            try
+            {
+                if (m_VideoTrack != null) m_VideoTrack.Enabled = false;
+                if (m_AudioTrack != null) m_AudioTrack.Enabled = false;
+            }
+            catch (Exception ex) { MVXRSDKLog.Warning($"WebRTCSystem.Dispose: disable tracks throw {ex.Message}"); }
+
             StopCoroutines();
+            var pendingStats = m_PendingStatsOp;
+            m_PendingStatsOp = null;
+            if (pendingStats != null && pendingStats.IsDone)
+            {
+                pendingStats.Value?.Dispose();
+                pendingStats = null;
+            }
+
             try { m_PC?.Close(); }
             catch (Exception ex) { MVXRSDKLog.Warning($"WebRTCSystem.Dispose: pc.Close throw {ex.Message}"); }
             m_VideoTrack?.Dispose();
@@ -620,6 +701,20 @@ namespace MyVerseXRSDK
             m_VideoTrack = null;
             m_AudioTrack = null;
             m_PC = null;
+
+            var updateCo = m_WebRTCUpdateCo;
+            m_WebRTCUpdateCo = null;
+            if (pendingStats != null || updateCo != null)
+            {
+                if (Application.isPlaying)
+                {
+                    MonoSystem.Start_Coroutine(DisposePendingStatsWhenDone(pendingStats, updateCo));
+                }
+                else if (updateCo != null)
+                {
+                    MonoSystem.Stop_Coroutine(updateCo);
+                }
+            }
         }
     }
 }

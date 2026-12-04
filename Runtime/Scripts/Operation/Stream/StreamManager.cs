@@ -20,6 +20,8 @@ namespace MyVerseXRSDK
         private static PushStreamModule m_PushModule;
         private static RecordModule m_RecordModule;
         private static bool m_Initialized;
+        // 推流域级常驻 WebRTC.Update 协程：跨多轮会话保持纹理批次同步，避免单次会话启停残留悬垂缓冲
+        private static Coroutine s_WebRTCUpdateCoroutine;
         // 最近一次 Stats 快照，供 MVXRSDK.GetStreamStats() 同步查询
         private static StreamStats s_LatestStats;
         // 推流自动重试状态：缓存最近一次 NotifyLive(start) 的 URL，OnFailed 时按 StreamConfig
@@ -59,7 +61,11 @@ namespace MyVerseXRSDK
             m_PushModule = new PushStreamModule();
             m_PushModule.SetDependencies(
                 getSource: () => TextureProviderSystem.EnsureInternalRT(),
-                sessionFactory: () => new WebRTCSystem(),
+                sessionFactory: () =>
+                {
+                    EnsureWebRtcUpdateLoop();
+                    return new WebRTCSystem(ownsUpdateLoop: false);
+                },
                 whipFactory: () => new WhipClient(new UnityWebRequestHttpTransport())
             );
             // 一相机推流保护：推流会话活跃（Starting/Started）期间已有源则 SwitchSource 丢弃新源
@@ -116,11 +122,29 @@ namespace MyVerseXRSDK
                 m_RecordModule = null;
             }
 
-            // 反向顺序释放 System 层
+            // 反向顺序释放 System 层（先停常驻 WebRTC.Update 协程，再销毁内部 RT）
+            StopWebRtcUpdateLoop();
             TextureProviderSystem.Dispose();
             AudioMixingSystem.Dispose();
             m_Initialized = false;
             MVXRSDKLog.Info("StreamManager: 已反初始化");
+        }
+
+        private static void EnsureWebRtcUpdateLoop()
+        {
+            if (s_WebRTCUpdateCoroutine == null && m_Initialized)
+            {
+                s_WebRTCUpdateCoroutine = MonoSystem.Start_Coroutine(Unity.WebRTC.WebRTC.Update());
+            }
+        }
+
+        private static void StopWebRtcUpdateLoop()
+        {
+            if (s_WebRTCUpdateCoroutine != null)
+            {
+                MonoSystem.Stop_Coroutine(s_WebRTCUpdateCoroutine);
+                s_WebRTCUpdateCoroutine = null;
+            }
         }
 
         /// <summary>
@@ -477,6 +501,11 @@ namespace MyVerseXRSDK
             if (cam == null)              // Unity 假 null：pending 期间相机被销毁
             {
                 MVXRSDKLog.Warning("StreamManager: pending 自动接源相机已被销毁，放弃自动接源（推黑帧）");
+                return;
+            }
+            if (!cam.gameObject.activeInHierarchy)
+            {
+                MVXRSDKLog.Warning($"StreamManager: pending 自动接源相机 Camera({cam.name}) 所在节点未激活，放弃自动接源（推黑帧）");
                 return;
             }
             if (TextureProviderSystem.HasSource)

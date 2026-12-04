@@ -158,7 +158,7 @@ namespace MyVerseXRSDK
         internal static void HandleSourceCameraDestroyed(IStreamSource source)
         {
             if (!ReferenceEquals(s_Current, source)) return;
-            MVXRSDKLog.Warning("TextureProviderSystem: 画面源相机已被销毁（场景卸载前未 ClearStreamSource？），自动清源推黑帧");
+            MVXRSDKLog.Warning("TextureProviderSystem: 画面源相机已被销毁或节点失活（场景卸载/停用前未 ClearStreamSource？），自动清源推黑帧");
             ClearSource();
         }
 
