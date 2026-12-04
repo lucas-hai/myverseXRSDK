@@ -10,6 +10,7 @@ namespace MyVerseXRSDK
         private readonly SdkRuntimeHost host;
         private readonly MediaOptions options;
         private readonly GameAudioBuffer audio;
+        private readonly bool ownsUpdateLoop;
         private RTCPeerConnection peer;
         private VideoStreamTrack videoTrack;
         private AudioStreamTrack audioTrack;
@@ -26,6 +27,7 @@ namespace MyVerseXRSDK
         private bool hadNativeMedia;
         private bool nativeReleased;
         private double nativeReleasedAt;
+        private double connectedAt = -1;
         private double disconnectedAt = -1;
         private long epoch;
         public bool IsReleased { get; private set; }
@@ -35,8 +37,8 @@ namespace MyVerseXRSDK
         public event Action<SdkResult, bool> Failed;
         public event Action<StreamingStatistics> Statistics;
 
-        internal WebRtcMediaPeer(SdkRuntimeHost host, MediaOptions options, GameAudioBuffer audio)
-        { this.host = host; this.options = options; this.audio = audio; }
+        internal WebRtcMediaPeer(SdkRuntimeHost host, MediaOptions options, GameAudioBuffer audio, bool ownsUpdateLoop = true)
+        { this.host = host; this.options = options; this.audio = audio; this.ownsUpdateLoop = ownsUpdateLoop; }
 
         public void Start(RenderTexture output, long sessionEpoch)
         {
@@ -66,7 +68,7 @@ namespace MyVerseXRSDK
                 root.transform.SetParent(host.transform, false);
                 feeder = root.AddComponent<MediaAudioFeeder>();
                 feeder.Initialize(pump, audio.SampleRate);
-                update = host.Run(WebRTC.Update());
+                if (ownsUpdateLoop) update = host.Run(WebRTC.Update());
                 negotiate = host.Run(Negotiate());
             }
             catch (Exception error) { Fail("初始化WebRTC失败：" + error.Message, false); }
@@ -80,6 +82,7 @@ namespace MyVerseXRSDK
             if (closing) return;
             if (state == RTCPeerConnectionState.Connected)
             {
+                if (connectedAt < 0) connectedAt = Time.realtimeSinceStartupAsDouble;
                 disconnectedAt = -1;
                 if (statistics == null) statistics = host.Run(CollectStatistics());
                 Connected?.Invoke();
@@ -123,8 +126,15 @@ namespace MyVerseXRSDK
             closing = true;
             pump?.Close();
             if (feeder != null) feeder.StopFeeding();
-            host.Cancel(update); host.Cancel(negotiate); host.Cancel(answer); host.Cancel(statistics);
-            update = negotiate = answer = statistics = null;
+            // 先停用双轨切断向底层编码线程继续送帧，加速硬编排空释放；update 协程保持到安全冷却完成再停
+            try
+            {
+                if (videoTrack != null) videoTrack.Enabled = false;
+                if (audioTrack != null) audioTrack.Enabled = false;
+            }
+            catch (Exception error) { host.Log.Write(SdkLogLevel.Warning, "Streaming", "[MVXRSDK][Media] 停用媒体轨道异常：" + error.Message); }
+            host.Cancel(negotiate); host.Cancel(answer); host.Cancel(statistics);
+            negotiate = answer = statistics = null;
             if (peer != null) { peer.OnConnectionStateChange = null; peer.OnIceConnectionChange = null; }
             LocalOffer = null; Connected = null; Failed = null; Statistics = null;
             ReleaseWhenSafe();
@@ -138,7 +148,10 @@ namespace MyVerseXRSDK
                 // 等待 PICO/Android 底层编码线程完成 MediaCodec 异步释放后再允许重建
                 if (!hadNativeMedia || !Application.isPlaying || options.ReconnectCooldownSeconds <= 0 ||
                     Time.realtimeSinceStartupAsDouble - nativeReleasedAt >= options.ReconnectCooldownSeconds)
+                {
+                    if (update != null) { host.Cancel(update); update = null; }
                     IsReleased = true;
+                }
                 return;
             }
             if (pump != null && !pump.IsDrained) return;
@@ -164,7 +177,10 @@ namespace MyVerseXRSDK
                 nativeReleased = true;
                 nativeReleasedAt = Time.realtimeSinceStartupAsDouble;
                 if (!hadNativeMedia || !Application.isPlaying || options.ReconnectCooldownSeconds <= 0)
+                {
+                    if (update != null) { host.Cancel(update); update = null; }
                     IsReleased = true;
+                }
             }
             catch (Exception error)
             {

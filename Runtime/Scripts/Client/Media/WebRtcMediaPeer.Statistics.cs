@@ -12,12 +12,18 @@ namespace MyVerseXRSDK
         private ulong lastAudioBytes;
         private double lastStatsTime;
         private double videoStallSince = -1;
+        private bool hasSentVideoBytes;
 
         private IEnumerator CollectStatistics()
         {
             while (!closing)
             {
-                yield return new WaitForSecondsRealtime(Math.Max(0.1f, options.StatisticsIntervalSeconds));
+                float reportInterval = Math.Max(0.1f, options.StatisticsIntervalSeconds);
+                // 首包发出前高频探测，确保在服务端单轨收集超时（通常2.0s）前及时捕获硬编首帧卡死
+                float pollInterval = !hasSentVideoBytes && options.FirstVideoPacketTimeoutSeconds > 0
+                    ? Math.Min(0.25f, reportInterval)
+                    : reportInterval;
+                yield return new WaitForSecondsRealtime(pollInterval);
                 if (closing) yield break;
                 pendingStats = peer.GetStats();
                 yield return pendingStats;
@@ -28,13 +34,15 @@ namespace MyVerseXRSDK
                 { host.Log.Write(SdkLogLevel.Warning, "Streaming", "[MVXRSDK] 获取媒体统计失败：" + completed.Error.message); continue; }
                 using var report = completed.Value;
                 if (report == null) continue;
-                var snapshot = BuildStatistics(report);
-                if (closing) yield break;
-                Statistics?.Invoke(snapshot);
+                if (TryBuildStatistics(report, reportInterval, out var snapshot))
+                {
+                    if (closing) yield break;
+                    Statistics?.Invoke(snapshot);
+                }
             }
         }
 
-        private StreamingStatistics BuildStatistics(RTCStatsReport report)
+        private bool TryBuildStatistics(RTCStatsReport report, float reportInterval, out StreamingStatistics snapshot)
         {
             ulong videoBytes = 0;
             ulong audioBytes = 0;
@@ -51,6 +59,26 @@ namespace MyVerseXRSDK
                 else if (entry.Value is RTCIceCandidatePairStats pair && pair.nominated) rtt = pair.currentRoundTripTime * 1000;
             }
             double now = Time.realtimeSinceStartupAsDouble;
+            if (videoBytes > 0)
+            {
+                hasSentVideoBytes = true;
+            }
+            else if (!hasSentVideoBytes && connectedAt > 0 && options.FirstVideoPacketTimeoutSeconds > 0 &&
+                     now - connectedAt >= options.FirstVideoPacketTimeoutSeconds)
+            {
+                host.Log.Write(SdkLogLevel.Warning, "Streaming",
+                    $"[MVXRSDK] 建连后{options.FirstVideoPacketTimeoutSeconds:F1}秒内视频轨0字节发送（可能硬编首帧阻塞），触发快速重连");
+                Fail($"建连后{options.FirstVideoPacketTimeoutSeconds:F1}秒内视频轨无首包发送（可能硬编异常）", true);
+                snapshot = default;
+                return false;
+            }
+
+            if (lastStatsTime > 0 && now - lastStatsTime < reportInterval - 0.02)
+            {
+                snapshot = default;
+                return false;
+            }
+
             double elapsed = lastStatsTime > 0 ? now - lastStatsTime : 0;
             double videoRate = elapsed > 0 && videoBytes >= lastVideoBytes ? (videoBytes - lastVideoBytes) * 0.008 / elapsed : 0;
             double audioRate = elapsed > 0 && audioBytes >= lastAudioBytes ? (audioBytes - lastAudioBytes) * 0.008 / elapsed : 0;
@@ -68,7 +96,8 @@ namespace MyVerseXRSDK
                 }
             }
             lastVideoBytes = videoBytes; lastAudioBytes = audioBytes; lastStatsTime = now;
-            return new StreamingStatistics(epoch, now, videoRate, audioRate, rtt, lost);
+            snapshot = new StreamingStatistics(epoch, now, videoRate, audioRate, rtt, lost);
+            return true;
         }
     }
 }

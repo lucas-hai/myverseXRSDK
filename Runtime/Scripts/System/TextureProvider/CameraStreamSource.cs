@@ -28,7 +28,8 @@ namespace MyVerseXRSDK
         public int Width => m_AttachedTarget != null ? m_AttachedTarget.width : 0;
         public int Height => m_AttachedTarget != null ? m_AttachedTarget.height : 0;
         public string DisplayName => m_Camera != null ? $"Camera({m_Camera.name})" : "Camera(disposed)";
-        public bool IsAvailable => m_Camera != null && (!m_Attached || m_Camera.targetTexture == m_AttachedTarget);
+        public bool IsAvailable => m_Camera != null && m_Camera.gameObject.activeInHierarchy &&
+            (!m_Attached || m_Camera.targetTexture == m_AttachedTarget);
         public void Tick(double now, int framesPerSecond) { }
 
         internal SdkLogger Log { private get; set; }
@@ -52,8 +53,8 @@ namespace MyVerseXRSDK
                 if (m_AttachedTarget == targetRT) return;
                 throw new InvalidOperationException("画面源已绑定另一个输出，必须先解绑");
             }
-            if (m_Camera == null || targetRT == null)
-                throw new ArgumentException("相机与目标纹理必须有效");
+            if (m_Camera == null || !m_Camera.gameObject.activeInHierarchy || targetRT == null)
+                throw new ArgumentException("相机（须处于激活层级）与目标纹理必须有效");
             m_OriginalTarget = m_Camera.targetTexture;
             m_OriginalEnabled = m_Camera.enabled;
             m_AttachedTarget = targetRT;

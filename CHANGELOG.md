@@ -6,6 +6,12 @@
 
 ---
 
+## [4.0.0-preview.6] - 2026-12-04
+
+- `StreamingService` 升级 `WebRTC.Update()` 为客户端推流域常驻驱动（安全释放后统一停止），消除跨多轮推流频繁启停协程及早于 `VideoStreamTrack` 延迟释放窗口停泵导致的渲染线程悬垂纹理缓冲；`WebRtcMediaPeer.Dispose` 时优先停用音视频轨道切断送帧以加速硬件编码器释放。
+- 新增建连首帧视频出包快速探针：`MediaOptions` / `StreamConfigAsset` 增加 `FirstVideoPacketTimeoutSeconds`（默认 `1.5s`），建连后首包发出前高频探测 `outbound-rtp(video)` 字节数，抢在接收端单轨收集截断前快速触发自愈重连。
+- `CameraStreamSource` 补充 `gameObject.activeInHierarchy` 激活层级校验，拒绝绑定失活层级相机并在转场隐藏相机节点时自动清源恢复黑帧。
+
 ## [4.0.0-preview.5] - 2026-12-02
 
 - 远端录制新增真实摄像头云台可选参数：`RecordingRequest` 增加 `Preset`（`int?`，`0–254`，`0` 为 `#0` 正中心）、`DelaySeconds`（`double?`，对应协议 `delaySec`：`0` 同时开录、`> 0` 延迟秒数、`-1` 播控自动检测电机停稳即录）、`ResetAfter`（`bool?`，录完是否自动归位 `#0` 正中心）。未传（`null`）时不写入 Protobuf `optional` 存在位（维持原地直接录），显式传 `0` 或 `false` 均完整透传；本地拦截越界预置位与非法延迟并以 `InvalidArgument` 拒绝。

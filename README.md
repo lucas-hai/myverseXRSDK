@@ -4,7 +4,7 @@ MyVerse XR SDK 帮 Unity 应用把多台设备接入同一个中控房间，把�
 
 **第一次用，从 [第一次接入：从安装到看到 Joined](Documentation~/getting-started.md) 开始。** 里面有 Package Manager 安装步骤、无需写代码的 `01_Connection` 操作，以及可以挂到自己场景上的完整 C# 组件。若目的是先看看视频能否推通，不必先连房间，直接看下表的 04。
 
-**4.x 是不兼容3.x C# API的主版本。本包版本为 `4.0.0-preview.5`（预览版），适合按下述流程接入验证；可安装版本以独立包仓实际Tag为准，不将预览版本视为正式稳定版。**
+**4.x 是不兼容3.x C# API的主版本。本包版本为 `4.0.0-preview.6`（预览版），适合按下述流程接入验证；可安装版本以独立包仓实际Tag为准，不将预览版本视为正式稳定版。**
 
 ## 环境与安装
 
@@ -19,9 +19,9 @@ MyVerse XR SDK 帮 Unity 应用把多台设备接入同一个中控房间，把�
 |---|---|---|
 | **跟进 4.x 最新版** | `https://github.com/lucas-hai/myverseXRSDK.git#main` | 在 Package Manager 选中本包点 **Update** |
 | **留在 3.x 跟进最新热修（不升 4.x）** | `https://github.com/lucas-hai/myverseXRSDK.git#release/3.x` | 在 Package Manager 选中本包点 **Update** |
-| **封版锁死指定版本** | `...#v4.0.0-preview.5` 或 `...#v3.3.3`（以包仓实际已发布 Tag 为准） | 修改 `manifest.json` 中的 Tag 后保存 |
+| **封版锁死指定版本** | `...#v4.0.0-preview.6` 或 `...#v3.3.4`（以包仓实际已发布 Tag 为准） | 修改 `manifest.json` 中的 Tag 后保存 |
 
-> 注意：不带 `#...` 的裸地址默认拉取 `main`（4.x）。仍在使用 3.x API 的工程请显式指定 `#release/3.x` 或 `#v3.3.3`，避免点击 Update 时跨大版本升级。
+> 注意：不带 `#...` 的裸地址默认拉取 `main`（4.x）。仍在使用 3.x API 的工程请显式指定 `#release/3.x` 或 `#v3.3.4`，避免点击 Update 时跨大版本升级。
 
 ## 接入时先分清三件事
 

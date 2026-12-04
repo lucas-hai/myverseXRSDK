@@ -16,6 +16,7 @@ namespace MyVerseXRSDK
         private readonly IStreamOutput output;
         private bool stopping;
         private AudioCaptureHandle audioCapture;
+        private Coroutine webrtcUpdate;
         internal bool IsReleased { get; private set; }
         /// <summary>创建时捕获的推流能力；配置更新、绑定Rig或接源都不会改变它。</summary>
         public bool IsEnabled => context.Options.EnableStreaming;
@@ -40,7 +41,12 @@ namespace MyVerseXRSDK
             this.output = output ?? new StreamOutputSurface(configuration.OutputLongSide);
             sources = new StreamSourceSlot(this.output.Ensure, this.output.Clear, Report, context.Log);
             controller = new StreamSessionController(session, sources, this.output.Ensure,
-                createPeer ?? (() => new WebRtcMediaPeer(context.Host, configuration, audio)),
+                createPeer ?? (() =>
+                {
+                    // 常驻驱动 WebRTC.Update，避免跨多轮推流反复启停协程导致渲染线程残留悬垂纹理缓冲
+                    if (webrtcUpdate == null && !stopping) webrtcUpdate = context.Host.Run(Unity.WebRTC.WebRTC.Update());
+                    return new WebRtcMediaPeer(context.Host, configuration, audio, ownsUpdateLoop: false);
+                }),
                 exchange ?? new UnityWhipExchange(context.Host), configuration, () => Time.realtimeSinceStartupAsDouble, Report, IsEnabled);
             controller.Starting += OnStarting;
             controller.Changed += OnChanged;
@@ -170,6 +176,7 @@ namespace MyVerseXRSDK
         private void TryRelease()
         {
             if (IsReleased || !controller.IsReleased || !sources.IsReleased) return;
+            if (webrtcUpdate != null) { context.Host.Cancel(webrtcUpdate); webrtcUpdate = null; }
             output.Dispose();
             controller.Starting -= OnStarting; controller.Changed -= OnChanged; controller.StatisticsUpdated -= OnStatistics;
             Starting = null; Changed = null; StatisticsUpdated = null;

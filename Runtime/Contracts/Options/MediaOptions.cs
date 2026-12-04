@@ -20,6 +20,8 @@ namespace MyVerseXRSDK
         public float AudioDrainWarningSeconds { get; set; } = 5;
         /// <summary>旧原生会话释放后等待硬编完全退出的冷却时间（秒）；0 表示不额外等待。</summary>
         public float ReconnectCooldownSeconds { get; set; } = 0.5f;
+        /// <summary>建连后首个视频RTP包发出的超时判定（秒），用于早于服务端单轨截断前快速自愈；0 表示禁用。</summary>
+        public float FirstVideoPacketTimeoutSeconds { get; set; } = 1.5f;
         /// <summary>建连后视频轨持续无发送字节的超时判定（秒），触发自动恢复；0 表示禁用。</summary>
         public float VideoStallTimeoutSeconds { get; set; } = 8f;
         public int AudioBufferSamples { get; set; } = 32768;
@@ -32,7 +34,7 @@ namespace MyVerseXRSDK
                 IceGatheringTimeoutSeconds <= 0 || HttpTimeoutSeconds <= 0 || AudioBufferSamples <= 0 ||
                 !Positive(HandshakeTimeoutSeconds) || !Positive(DisconnectedGraceSeconds) ||
                 !Positive(StatisticsIntervalSeconds) || !Positive(RemoteCleanupSeconds) || !Positive(AudioDrainWarningSeconds) ||
-                !NonNegative(ReconnectCooldownSeconds) || !NonNegative(VideoStallTimeoutSeconds))
+                !NonNegative(ReconnectCooldownSeconds) || !NonNegative(FirstVideoPacketTimeoutSeconds) || !NonNegative(VideoStallTimeoutSeconds))
                 throw new System.ArgumentException("媒体配置无效：请检查尺寸、码率、帧率、超时及版本");
             if (RetryDelaysMilliseconds == null) throw new System.ArgumentException("重试计划不能为null；空数组表示禁用");
             foreach (int delay in RetryDelaysMilliseconds)
