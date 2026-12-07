@@ -49,7 +49,7 @@ namespace MyVerseXRSDK
         {
             MVXRSDKLog.Debug($"SocketModule:状态 {m_State} → {newState}");
             m_State = newState;
-            m_StateEnterTime = Time.realtimeSinceStartup;
+            m_StateEnterTime = m_Clock();
         }
 
         #endregion
@@ -71,8 +71,14 @@ namespace MyVerseXRSDK
 
         #region 字段
 
-        public WebSocket WebSocket { get; private set; }
+        public IWebSocket WebSocket { get; private set; }
         public bool IsConnect => m_State == SocketState.Connected;
+        internal bool IsFailed => m_State == SocketState.Failed;
+        internal bool IsKicked { get; private set; }
+
+        private readonly Func<string, IWebSocket> m_SocketFactory;
+        private readonly Func<float> m_Clock;
+        private readonly bool m_EnableJitter;
 
         private string m_Address = "";
         private Action<bool> m_ConnectSuccess;
@@ -81,8 +87,19 @@ namespace MyVerseXRSDK
         private readonly Dictionary<string, List<MessageReciveData>> m_ClientSubscribes = new();
         private readonly List<long> m_TimeoutKeys = new();
 
+        private long m_Generation;
         private int m_Attempt;
         private float m_RetryDelay;
+        private bool m_HasOpenedOnce;
+
+        public SocketModule() : this(null, null, true) { }
+
+        internal SocketModule(Func<string, IWebSocket> socketFactory, Func<float> clock, bool enableJitter = false)
+        {
+            m_SocketFactory = socketFactory ?? (address => new WebSocket(address));
+            m_Clock = clock ?? (() => Time.realtimeSinceStartup);
+            m_EnableJitter = enableJitter;
+        }
 
         #endregion
 
@@ -91,8 +108,10 @@ namespace MyVerseXRSDK
         public void Connect(string url, Action<bool> connectSuccess = null)
         {
             m_ConnectSuccess = connectSuccess;
-            m_Address = $"ws://{url}";
+            m_Address = !string.IsNullOrEmpty(url) && url.Contains("://") ? url : $"ws://{url}";
             m_Attempt = 0;
+            m_HasOpenedOnce = false;
+            IsKicked = false;
             MVXRSDKLog.Info($"SocketModule:开始连接 → {m_Address}");
             DoConnect();
         }
@@ -100,9 +119,25 @@ namespace MyVerseXRSDK
         public void DisConnect()
         {
             MVXRSDKLog.Info($"SocketModule:主动断开连接 → {m_Address}");
+            EnterState(SocketState.Disconnected);
             CloseWebSocket();
             FailAllPendingRequests(-1);
-            EnterState(SocketState.Disconnected);
+        }
+
+        /// <summary>上层业务完成登录校验后调用，重置退避重连计数（不在 OnOpen 提前重置，防握手即断风暴）。</summary>
+        internal void ConfirmSession()
+        {
+            m_Attempt = 0;
+            IsKicked = false;
+        }
+
+        /// <summary>上层登录应答失败或超时时调用，关闭当前连接并进入退避重试流程。</summary>
+        internal void NotifyLoginFailed()
+        {
+            if (m_State == SocketState.Connected || m_State == SocketState.Connecting)
+            {
+                HandleConnectionFailed();
+            }
         }
 
         private void DoConnect()
@@ -111,12 +146,14 @@ namespace MyVerseXRSDK
                 MVXRSDKLog.Info($"SocketModule:第 {m_Attempt}/{MAX_ATTEMPTS} 次重连 → {m_Address}");
 
             CloseWebSocket();
+            long generation = ++m_Generation;
             try
             {
-                WebSocket = new WebSocket(m_Address);
-                AddHandle();
-                WebSocket.ConnectAsync();
+                var socket = m_SocketFactory(m_Address);
+                WebSocket = socket;
+                BindSocketHandlers(socket, generation);
                 EnterState(SocketState.Connecting);
+                socket.ConnectAsync();
             }
             catch (Exception ex)
             {
@@ -127,11 +164,12 @@ namespace MyVerseXRSDK
 
         private void CloseWebSocket()
         {
+            ++m_Generation;
             if (WebSocket != null)
             {
-                RemoveHandle();
-                WebSocket.CloseAsync();
+                var old = WebSocket;
                 WebSocket = null;
+                old.CloseAsync();
             }
         }
 
@@ -142,11 +180,12 @@ namespace MyVerseXRSDK
         public void OnUpdate()
         {
             WebSocket?.Update();
+            float now = m_Clock();
 
             switch (m_State)
             {
                 case SocketState.Connecting:
-                    if (Time.realtimeSinceStartup - m_StateEnterTime >= CONNECT_TIMEOUT)
+                    if (now - m_StateEnterTime >= CONNECT_TIMEOUT)
                     {
                         MVXRSDKLog.Warning($"SocketModule:连接超时（{CONNECT_TIMEOUT}s）");
                         HandleConnectionFailed();
@@ -154,11 +193,11 @@ namespace MyVerseXRSDK
                     break;
 
                 case SocketState.Connected:
-                    CheckRequestTimeouts();
+                    CheckRequestTimeouts(now);
                     break;
 
                 case SocketState.WaitingRetry:
-                    if (Time.realtimeSinceStartup - m_StateEnterTime >= m_RetryDelay)
+                    if (now - m_StateEnterTime >= m_RetryDelay)
                     {
                         DoConnect();
                     }
@@ -172,27 +211,42 @@ namespace MyVerseXRSDK
 
         private void HandleConnectionFailed()
         {
+            // 先切换状态并断开底层连接，确保后续失败回调重入时 IsConnect 已为 false
             CloseWebSocket();
-            FailAllPendingRequests(-1);
+            if (MVXRSDK.State == MVXRSDKState.Connected)
+            {
+                MVXRSDK.SetState(MVXRSDKState.Disconnected);
+            }
             m_Attempt++;
-
-            if (m_Attempt > MAX_ATTEMPTS)
+            bool exhausted = m_Attempt > MAX_ATTEMPTS;
+            if (exhausted)
             {
                 EnterState(SocketState.Failed);
-                MVXRSDKLog.Error($"SocketModule:重连次数已耗尽（{MAX_ATTEMPTS}），停止重连");
-                // 状态机：曾经 Connected 才进入 Disconnected；未连接成功过的不动 State
-                if (MVXRSDK.State == MVXRSDKState.Connected)
+            }
+            else
+            {
+                m_RetryDelay = Mathf.Min(RETRY_DELAY_INIT * Mathf.Pow(2, m_Attempt - 1), RETRY_DELAY_MAX);
+                if (m_EnableJitter)
                 {
-                    MVXRSDK.SetState(MVXRSDKState.Disconnected);
+                    float jitter = UnityEngine.Random.Range(-0.1f, 0.1f) * m_RetryDelay;
+                    m_RetryDelay = Mathf.Max(1f, m_RetryDelay + jitter);
+                }
+                EnterState(SocketState.WaitingRetry);
+            }
+
+            FailAllPendingRequests(-1);
+
+            if (exhausted)
+            {
+                MVXRSDKLog.Error($"SocketModule:重连次数已耗尽（{MAX_ATTEMPTS}），停止重连");
+                if (!m_HasOpenedOnce)
+                {
+                    m_ConnectSuccess?.Invoke(false);
                 }
                 EventSystem.EventTrigger(MVXRSDKEventType.SOCKET_RECONNECT_FAILED);
             }
             else
             {
-                m_RetryDelay = Mathf.Min(RETRY_DELAY_INIT * Mathf.Pow(2, m_Attempt - 1), RETRY_DELAY_MAX);
-                float jitter = UnityEngine.Random.Range(-0.1f, 0.1f) * m_RetryDelay;
-                m_RetryDelay = Mathf.Max(1f, m_RetryDelay + jitter);
-                EnterState(SocketState.WaitingRetry);
                 MVXRSDKLog.Warning($"SocketModule:等待重连（{m_Attempt}/{MAX_ATTEMPTS}），{m_RetryDelay:F1}s 后重试");
             }
         }
@@ -201,49 +255,41 @@ namespace MyVerseXRSDK
 
         #region WebSocket 回调
 
-        private void AddHandle()
+        private void BindSocketHandlers(IWebSocket socket, long generation)
         {
-            WebSocket.OnOpen += OnOpen;
-            WebSocket.OnMessage += OnMessage;
-            WebSocket.OnClose += OnClosed;
-            WebSocket.OnError += OnError;
+            socket.OnOpen += (s, e) => { if (generation == m_Generation) OnOpen(); };
+            socket.OnMessage += (s, e) => { if (generation == m_Generation) OnMessage(e); };
+            socket.OnClose += (s, e) => { if (generation == m_Generation) OnClosed(e); };
+            socket.OnError += (s, e) => { if (generation == m_Generation) OnError(e); };
         }
 
-        private void RemoveHandle()
-        {
-            WebSocket.OnOpen -= OnOpen;
-            WebSocket.OnMessage -= OnMessage;
-            WebSocket.OnClose -= OnClosed;
-            WebSocket.OnError -= OnError;
-        }
-
-        private void OnOpen(object sender, OpenEventArgs e)
+        private void OnOpen()
         {
             bool wasReconnecting = m_Attempt > 0;
-            m_Attempt = 0;
+            m_HasOpenedOnce = true;
             EnterState(SocketState.Connected);
             if (wasReconnecting)
-                MVXRSDKLog.Info($"SocketModule:重连成功 → {m_Address}");
+                MVXRSDKLog.Info($"SocketModule:重连握手成功 → {m_Address}");
             else
-                MVXRSDKLog.Info($"SocketModule:连接成功 → {m_Address}");
+                MVXRSDKLog.Info($"SocketModule:连接握手成功 → {m_Address}");
             m_ConnectSuccess?.Invoke(true);
         }
 
-        private void OnError(object sender, ErrorEventArgs e)
+        private void OnError(ErrorEventArgs e)
         {
             MVXRSDKLog.Error($"SocketModule:连接错误 → {e.Message}");
             if (m_State == SocketState.Connecting || m_State == SocketState.Connected)
                 HandleConnectionFailed();
         }
 
-        private void OnClosed(object sender, CloseEventArgs e)
+        private void OnClosed(CloseEventArgs e)
         {
             MVXRSDKLog.Warning($"SocketModule:连接关闭 code={e.Code} reason={e.Reason}");
             if (m_State == SocketState.Connecting || m_State == SocketState.Connected)
                 HandleConnectionFailed();
         }
 
-        private void OnMessage(object sender, MessageEventArgs e)
+        private void OnMessage(MessageEventArgs e)
         {
             if (!e.IsBinary) return;
 
@@ -252,15 +298,19 @@ namespace MyVerseXRSDK
             if (data.Length == 1 && data[0] == ServerControlByte_Kick)
             {
                 MVXRSDKLog.Warning("SocketModule:收到踢线指令");
-                CloseWebSocket();
-                FailAllPendingRequests(-1);
+                IsKicked = true;
                 EnterState(SocketState.Disconnected);
+                CloseWebSocket();
+                if (MVXRSDK.State == MVXRSDKState.Connected || MVXRSDK.State == MVXRSDKState.Connecting)
+                {
+                    MVXRSDK.SetState(MVXRSDKState.Disconnected);
+                }
+                FailAllPendingRequests(-1);
                 return;
             }
 
             if (!SocketSystem.TryParse<WSResponse>(data, out var response, "Socket.WSResponse"))
             {
-                // 整条 WS 帧无法解析：吞掉，依赖下一帧；避免单个坏帧拖垮 OnMessage 分发通路
                 return;
             }
             byte[] responseData = response.Data.ToByteArray();
@@ -269,17 +319,16 @@ namespace MyVerseXRSDK
                 responseData = GZipDecompress(responseData);
             }
 
-            if (m_ClientRequests.ContainsKey(response.ReqId))
+            if (m_ClientRequests.TryGetValue(response.ReqId, out var cr))
             {
-                var cr = m_ClientRequests[response.ReqId];
-                cr.CallBack(response.Code, responseData);
+                // 先移出在途字典再回调业务，允许回调内安全重入发起新请求
                 m_ClientRequests.Remove(response.ReqId);
+                cr.CallBack?.Invoke(response.Code, responseData);
                 return;
             }
 
-            if (m_ClientSubscribes.ContainsKey(response.MessageType))
+            if (m_ClientSubscribes.TryGetValue(response.MessageType, out var cd))
             {
-                var cd = m_ClientSubscribes[response.MessageType];
                 for (int i = 0; i < cd.Count; i++)
                 {
                     cd[i].CallBack(response.Code, responseData);
@@ -293,18 +342,23 @@ namespace MyVerseXRSDK
 
         public void SendMessage(string api, ByteString buffer = null, MessageCallBack callBack = null, bool isLog = true)
         {
-            if (!IsConnect) return;
+            if (!IsConnect || WebSocket == null)
+            {
+                callBack?.Invoke(-1, null);
+                return;
+            }
 
+            int reqId = 0;
             if (callBack != null)
             {
-                m_SendMessageIndex++;
-                m_ClientRequests.Add(m_SendMessageIndex, new MessageSendData
+                reqId = ++m_SendMessageIndex;
+                m_ClientRequests.Add(reqId, new MessageSendData
                 {
-                    Index = m_SendMessageIndex,
+                    Index = reqId,
                     MessageType = api,
                     CallBack = callBack,
                     IsLog = isLog,
-                    SendTime = Time.realtimeSinceStartup
+                    SendTime = m_Clock()
                 });
             }
 
@@ -313,8 +367,8 @@ namespace MyVerseXRSDK
             {
                 Module = api[..dotIndex],
                 ServiceName = api[(dotIndex + 1)..],
-                Data = buffer,
-                ReqId = m_SendMessageIndex
+                Data = buffer ?? ByteString.Empty,
+                ReqId = reqId
             };
 
             byte[] data = wsMessage.ToByteArray();
@@ -345,9 +399,6 @@ namespace MyVerseXRSDK
 
         #endregion
 
-        /// <summary>
-        /// 内联 GZip 解压（v2 PR-9：从 Tools/GZipUtils 移入此处，避免 1 处调用拖一个工具类）。
-        /// </summary>
         private static byte[] GZipDecompress(byte[] bytes)
         {
             if (bytes == null || bytes.Length == 0) return bytes;
@@ -360,10 +411,9 @@ namespace MyVerseXRSDK
 
         #region 超时清理
 
-        private void CheckRequestTimeouts()
+        private void CheckRequestTimeouts(float now)
         {
             if (m_ClientRequests.Count == 0) return;
-            float now = Time.realtimeSinceStartup;
             m_TimeoutKeys.Clear();
             foreach (var kv in m_ClientRequests)
             {
@@ -372,20 +422,22 @@ namespace MyVerseXRSDK
             }
             foreach (var key in m_TimeoutKeys)
             {
-                m_ClientRequests[key].CallBack?.Invoke(RequestTimeoutCode, null);
+                if (!m_ClientRequests.TryGetValue(key, out var item)) continue;
                 m_ClientRequests.Remove(key);
                 MVXRSDKLog.Warning($"SocketModule:请求超时已清理 key={key}");
+                item.CallBack?.Invoke(RequestTimeoutCode, null);
             }
         }
 
         private void FailAllPendingRequests(int code)
         {
             if (m_ClientRequests.Count == 0) return;
-            foreach (var kv in m_ClientRequests)
-            {
-                kv.Value.CallBack?.Invoke(code, null);
-            }
+            var snapshot = new List<MessageSendData>(m_ClientRequests.Values);
             m_ClientRequests.Clear();
+            foreach (var item in snapshot)
+            {
+                item.CallBack?.Invoke(code, null);
+            }
         }
 
         #endregion

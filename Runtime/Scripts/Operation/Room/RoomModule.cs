@@ -38,8 +38,17 @@ namespace MyVerseXRSDK
         private float intvalTime = 1;
         private float currTime;
         private string curIP;
+        private bool m_PollInFlight;
+        private readonly Func<bool> m_CanSelfHeal;
         public string RoomId { get; private set; }
         private string deviceId;
+
+        public RoomModule() : this(null) { }
+
+        internal RoomModule(Func<bool> canSelfHeal)
+        {
+            m_CanSelfHeal = canSelfHeal ?? (() => SocketSystem.CanSelfHealReconnect);
+        }
 
 
         private string baseUrl;
@@ -117,27 +126,33 @@ namespace MyVerseXRSDK
 
         public void Update()
         {
-            if (string.IsNullOrEmpty(deviceApiUrl)) return;
+            if (string.IsNullOrEmpty(deviceApiUrl) || m_PollInFlight) return;
             currTime += Time.deltaTime;
             if (currTime >= intvalTime)
             {
                 currTime = 0;
+                m_PollInFlight = true;
                 HttpSystem.SendData(deviceApiUrl, OnResponse, isLog: false);
             }
-
         }
 
-        private void OnResponse(HttpCallBackArgs args)
+        private void OnResponse(HttpCallBackArgs args) => HandleAllocationResult(args.HasError, args.Value);
+
+        internal void HandleAllocationResult(bool hasError, string jsonBody)
         {
-            if (args.HasError)
+            m_PollInFlight = false;
+            if (hasError)
             {
-                if (MVXRSDK.RoomAllocationStatus == RoomAllocationStatus.Undistributed) return;
-                MVXRSDK.SetRoomAllocationStatus(RoomAllocationStatus.Undistributed);
+                // 已分房运行期间偶发单次 HTTP 轮询超时不应把分配状态误刷回 Undistributed
+                if (string.IsNullOrEmpty(curIP) && MVXRSDK.RoomAllocationStatus != RoomAllocationStatus.Undistributed)
+                {
+                    MVXRSDK.SetRoomAllocationStatus(RoomAllocationStatus.Undistributed);
+                }
                 return;
             }
 
             DeviceAllocResponse resp = null;
-            try { resp = JsonConvert.DeserializeObject<DeviceAllocResponse>(args.Value); }
+            try { resp = JsonConvert.DeserializeObject<DeviceAllocResponse>(jsonBody); }
             catch (Exception ex) { MVXRSDKLog.Warning($"DeviceAlloc 响应解析异常: {ex.Message}"); }
 
             if (resp == null)
@@ -159,17 +174,30 @@ namespace MyVerseXRSDK
             {
                 if (!string.IsNullOrEmpty(curIP))
                 {
-                    // 房间解散
-                    curIP = ip;
+                    curIP = string.Empty;
                     EventSystem.EventTrigger(MVXRSDKEventType.ROOM_DISBAND);
-                    MVXRSDKLog.Debug($"房间解散");
+                    MVXRSDKLog.Debug("房间解散");
                 }
+                return;
             }
-            else
+
+            if (!string.Equals(curIP, ip, StringComparison.Ordinal))
             {
-                if (!string.IsNullOrEmpty(curIP)) return;
+                // 若中控未经过空字符串直接将设备切到新房间 IP，先清理旧房间连接再连新房间
+                if (!string.IsNullOrEmpty(curIP))
+                {
+                    EventSystem.EventTrigger(MVXRSDKEventType.ROOM_DISBAND);
+                }
                 curIP = ip;
-                MVXRSDKLog.Debug($"房间分配成功");
+                MVXRSDKLog.Debug("房间分配成功");
+                EventSystem.EventTrigger(MVXRSDKEventType.ROOM_ALLOCATE_SUCCESS, ip);
+                return;
+            }
+
+            // 仍处于同一房间，但此前因断网耗尽重试进入 Failed（非踢线）时，网络恢复后允许自愈重连
+            if (m_CanSelfHeal())
+            {
+                MVXRSDKLog.Info($"房间分配轮询已恢复连通，触发同房间自愈重连 → {ip}");
                 EventSystem.EventTrigger(MVXRSDKEventType.ROOM_ALLOCATE_SUCCESS, ip);
             }
         }

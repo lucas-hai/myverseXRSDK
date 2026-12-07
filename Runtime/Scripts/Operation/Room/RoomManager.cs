@@ -140,13 +140,17 @@ namespace MyVerseXRSDK
             if (errorCode != 0)
             {
                 MVXRSDKLog.Error(string.Format("加入房间错误,错误码：{0}", errorCode));
+                SocketSystem.NotifyLoginFailed();
                 return;
             }
-            if (!SocketSystem.TryParse<Response>(buffer, out var loginRsp, "Room.LoginResp"))
+            if (!SocketSystem.TryParse<Response>(buffer, out var loginRsp, "Room.LoginResp") ||
+                string.IsNullOrEmpty(loginRsp.RoomAddress?.RoomId))
             {
-                MVXRSDKLog.Error("加入房间登录响应解析失败");
+                MVXRSDKLog.Error("加入房间登录响应解析失败或缺少 RoomId");
+                SocketSystem.NotifyLoginFailed();
                 return;
             }
+            SocketSystem.ConfirmSession();
             RoomId = loginRsp.RoomAddress.RoomId;
             MVXRSDK.SetRoomAllocationStatus(RoomAllocationStatus.Allocated);
             MVXRSDK.SetState(MVXRSDKState.Connected);

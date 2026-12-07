@@ -18,9 +18,10 @@ namespace MyVerseXRSDK
         {
             get
             {
-                if (socket == null)
+                var current = socket;
+                if (current == null)
                     return WebSocketState.Closed;
-                switch (socket.State)
+                switch (current.State)
                 {
                     case System.Net.WebSockets.WebSocketState.Closed:
                     case System.Net.WebSockets.WebSocketState.None:
@@ -44,10 +45,20 @@ namespace MyVerseXRSDK
         public event EventHandler<ErrorEventArgs> OnError;
         public event EventHandler<MessageEventArgs> OnMessage;
 
+        private readonly object lifecycleLock = new object();
         private ClientWebSocket socket;
-        private bool isOpening => socket != null && socket.State == System.Net.WebSockets.WebSocketState.Open;
+        private CancellationTokenSource cts;
+        private volatile bool closingOrDisposed;
+        private bool isOpening
+        {
+            get
+            {
+                var current = socket;
+                return current != null && current.State == System.Net.WebSockets.WebSocketState.Open;
+            }
+        }
 
-        #region APIs 
+        #region APIs
         public WebSocket(string address)
         {
             this.Address = address;
@@ -67,63 +78,99 @@ namespace MyVerseXRSDK
 
         public void ConnectAsync()
         {
-
-            if (socket != null)
+            ClientWebSocket localSocket;
+            CancellationTokenSource localCts;
+            lock (lifecycleLock)
             {
-                HandleError(new Exception("Socket is busy."));
-                return;
-            }
-            socket = new ClientWebSocket();
-            if (this.SubProtocols != null)
-            {
-                foreach (var protocol in this.SubProtocols)
+                if (socket != null)
                 {
-                    if (string.IsNullOrEmpty(protocol)) continue;
-                    Log($"Add Sub Protocol {protocol}");
-                    socket.Options.AddSubProtocol(protocol);
+                    HandleError(new Exception("Socket is busy."));
+                    return;
                 }
+                closingOrDisposed = false;
+                socket = new ClientWebSocket();
+                socket.Options.KeepAliveInterval = TimeSpan.FromSeconds(15);
+                if (this.SubProtocols != null)
+                {
+                    foreach (var protocol in this.SubProtocols)
+                    {
+                        if (string.IsNullOrEmpty(protocol)) continue;
+                        Log($"Add Sub Protocol {protocol}");
+                        socket.Options.AddSubProtocol(protocol);
+                    }
+                }
+                cts = new CancellationTokenSource();
+                localSocket = socket;
+                localCts = cts;
             }
-            Task.Run(ConnectTask);
+            Task.Run(() => ConnectTask(localSocket, localCts));
         }
 
         public void CloseAsync()
         {
-            if (!isOpening) return;
-            SendBufferAsync(new SendBuffer(null, WebSocketMessageType.Close));
+            ClientWebSocket current;
+            CancellationTokenSource currentCts;
+            lock (lifecycleLock)
+            {
+                closingOrDisposed = true;
+                current = socket;
+                currentCts = cts;
+            }
+            if (current == null)
+            {
+                SafeCancel(currentCts);
+                return;
+            }
+            if (current.State == System.Net.WebSockets.WebSocketState.Open)
+            {
+                SendBufferAsync(new SendBuffer(null, WebSocketMessageType.Close));
+                return;
+            }
+            // Connecting / CloseReceived 等非 Open 态无法发 Close 帧，直接取消并 Abort 防止后台幽灵连接泄露
+            SafeCancel(currentCts);
+            try { current.Abort(); } catch (Exception) { }
+            SocketDispose(current, currentCts);
         }
 
         public void SendAsync(byte[] data)
         {
-            if (!isOpening) return;
+            if (!isOpening || closingOrDisposed) return;
             var buffer = new SendBuffer(data, WebSocketMessageType.Binary);
             SendBufferAsync(buffer);
         }
 
         public void SendAsync(string text)
         {
-            if (!isOpening) return;
+            if (!isOpening || closingOrDisposed) return;
             var data = Encoding.UTF8.GetBytes(text);
             var buffer = new SendBuffer(data, WebSocketMessageType.Text);
             SendBufferAsync(buffer);
         }
-
         #endregion
 
-
-        private async Task ConnectTask()
+        private async Task ConnectTask(ClientWebSocket localSocket, CancellationTokenSource localCts)
         {
             Log("Connect Task Begin ...");
 
             try
             {
                 var uri = new Uri(Address);
-                await socket.ConnectAsync(uri, CancellationToken.None);
+                await localSocket.ConnectAsync(uri, localCts.Token).ConfigureAwait(false);
             }
             catch (Exception e)
             {
-                HandleError(e);
-                HandleClose((ushort)CloseStatusCode.Abnormal, e.Message);
-                SocketDispose();
+                if (!closingOrDisposed && !localCts.IsCancellationRequested)
+                {
+                    HandleError(e);
+                    HandleClose((ushort)CloseStatusCode.Abnormal, e.Message);
+                }
+                SocketDispose(localSocket, localCts);
+                return;
+            }
+
+            if (closingOrDisposed || localCts.IsCancellationRequested)
+            {
+                SocketDispose(localSocket, localCts);
                 return;
             }
 
@@ -131,7 +178,7 @@ namespace MyVerseXRSDK
 
             Log("Connect Task End !");
 
-            await ReceiveTask();
+            await ReceiveTask(localSocket, localCts).ConfigureAwait(false);
         }
 
         class SendBuffer
@@ -145,27 +192,28 @@ namespace MyVerseXRSDK
             }
         }
 
-        private object sendQueueLock = new object();
-        private Queue<SendBuffer> sendQueue = new Queue<SendBuffer>();
+        private readonly object sendQueueLock = new object();
+        private readonly Queue<SendBuffer> sendQueue = new Queue<SendBuffer>();
         private bool isSendTaskRunning;
 
         private void SendBufferAsync(SendBuffer buffer)
         {
-            if (isSendTaskRunning)
+            bool startWorker = false;
+            lock (sendQueueLock)
             {
-                lock (sendQueueLock)
+                if (buffer.type == WebSocketMessageType.Close)
                 {
-                    if (buffer.type == WebSocketMessageType.Close)
-                    {
-                        sendQueue.Clear();
-                    }
-                    sendQueue.Enqueue(buffer);
+                    sendQueue.Clear();
+                }
+                sendQueue.Enqueue(buffer);
+                if (!isSendTaskRunning)
+                {
+                    isSendTaskRunning = true;
+                    startWorker = true;
                 }
             }
-            else
+            if (startWorker)
             {
-                isSendTaskRunning = true;
-                sendQueue.Enqueue(buffer);
                 Task.Run(SendTask);
             }
         }
@@ -176,39 +224,68 @@ namespace MyVerseXRSDK
 
             try
             {
-                SendBuffer buffer = null;
-                while (sendQueue.Count > 0 && isOpening)
+                while (true)
                 {
+                    SendBuffer buffer;
+                    ClientWebSocket localSocket;
+                    CancellationTokenSource localCts;
+                    lock (lifecycleLock)
+                    {
+                        localSocket = socket;
+                        localCts = cts;
+                    }
                     lock (sendQueueLock)
                     {
+                        if (sendQueue.Count == 0 || localSocket == null ||
+                            localSocket.State != System.Net.WebSockets.WebSocketState.Open)
+                        {
+                            isSendTaskRunning = false;
+                            break;
+                        }
                         buffer = sendQueue.Dequeue();
                     }
                     if (buffer.type == WebSocketMessageType.Close)
                     {
-                        Log($"Close Send Begin ...");
-                        await socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "Normal Closure", CancellationToken.None);
-                        Log($"Close Send End !");
+                        Log("Close Send Begin ...");
+                        try
+                        {
+                            using var closeTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+                            await localSocket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "Normal Closure", closeTimeout.Token).ConfigureAwait(false);
+                        }
+                        catch (Exception) { }
+                        finally
+                        {
+                            SafeCancel(localCts);
+                            SocketDispose(localSocket, localCts);
+                        }
+                        Log("Close Send End !");
+                        lock (sendQueueLock)
+                        {
+                            isSendTaskRunning = false;
+                        }
+                        break;
                     }
-                    else
-                    {
-                        Log($"Send, type: {buffer.type}, size: {buffer.data.Length}, queue left: {sendQueue.Count}");
-                        await socket.SendAsync(new ArraySegment<byte>(buffer.data), buffer.type, true, CancellationToken.None);
-                    }
+
+                    var token = localCts != null ? localCts.Token : CancellationToken.None;
+                    await localSocket.SendAsync(new ArraySegment<byte>(buffer.data), buffer.type, true, token).ConfigureAwait(false);
                 }
             }
             catch (Exception e)
             {
-                HandleError(e);
-            }
-            finally
-            {
-                isSendTaskRunning = false;
+                lock (sendQueueLock)
+                {
+                    isSendTaskRunning = false;
+                }
+                if (!closingOrDisposed)
+                {
+                    HandleError(e);
+                }
             }
 
             Log("Send Task End !");
         }
 
-        private async Task ReceiveTask()
+        private async Task ReceiveTask(ClientWebSocket localSocket, CancellationTokenSource localCts)
         {
             Log("Receive Task Begin ...");
 
@@ -220,9 +297,9 @@ namespace MyVerseXRSDK
 
             try
             {
-                while (!isClosed)
+                while (!isClosed && !localCts.IsCancellationRequested)
                 {
-                    var result = await socket.ReceiveAsync(segment, CancellationToken.None);
+                    var result = await localSocket.ReceiveAsync(segment, localCts.Token).ConfigureAwait(false);
                     ms.Write(segment.Array, 0, result.Count);
                     if (!result.EndOfMessage) continue;
                     var data = ms.ToArray();
@@ -245,26 +322,46 @@ namespace MyVerseXRSDK
             }
             catch (Exception e)
             {
-                HandleError(e);
-                closeCode = (ushort)CloseStatusCode.Abnormal;
-                closeReason = e.Message;
+                if (!closingOrDisposed && !localCts.IsCancellationRequested)
+                {
+                    HandleError(e);
+                    closeCode = (ushort)CloseStatusCode.Abnormal;
+                    closeReason = e.Message;
+                }
             }
             finally
             {
                 ms.Close();
             }
 
-            HandleClose(closeCode, closeReason);
-            SocketDispose();
+            if (!closingOrDisposed && !localCts.IsCancellationRequested)
+            {
+                HandleClose(closeCode, closeReason);
+            }
+            SocketDispose(localSocket, localCts);
 
             Log("Receive Task End !");
         }
 
-        private void SocketDispose()
+        private static void SafeCancel(CancellationTokenSource tokenSource)
         {
-            sendQueue.Clear();
-            socket.Dispose();
-            socket = null;
+            if (tokenSource == null) return;
+            try { tokenSource.Cancel(); } catch (ObjectDisposedException) { }
+        }
+
+        private void SocketDispose(ClientWebSocket targetSocket, CancellationTokenSource targetCts)
+        {
+            lock (sendQueueLock)
+            {
+                sendQueue.Clear();
+            }
+            lock (lifecycleLock)
+            {
+                if (ReferenceEquals(socket, targetSocket)) socket = null;
+                if (ReferenceEquals(cts, targetCts)) cts = null;
+            }
+            try { targetSocket?.Dispose(); } catch (Exception) { }
+            try { targetCts?.Dispose(); } catch (Exception) { }
         }
 
         private void HandleOpen()
@@ -318,34 +415,37 @@ namespace MyVerseXRSDK
             }
         }
 
-        internal void Update()
+        public void Update()
         {
-            EventArgs e;
-            while (eventQueue.Count > 0)
+            while (true)
             {
+                EventArgs e;
                 lock (eventQueueLock)
                 {
+                    if (eventQueue.Count == 0) break;
                     e = eventQueue.Dequeue();
                 }
 
-                if (e is CloseEventArgs)
+                if (e is CloseEventArgs closeArgs)
                 {
-                    OnClose?.Invoke(this, e as CloseEventArgs);
+                    OnClose?.Invoke(this, closeArgs);
                 }
-                else if (e is OpenEventArgs)
+                else if (e is OpenEventArgs openArgs)
                 {
-                    OnOpen?.Invoke(this, e as OpenEventArgs);
+                    OnOpen?.Invoke(this, openArgs);
                 }
-                else if (e is MessageEventArgs)
+                else if (e is MessageEventArgs messageArgs)
                 {
-                    OnMessage?.Invoke(this, e as MessageEventArgs);
+                    OnMessage?.Invoke(this, messageArgs);
                 }
-                else if (e is ErrorEventArgs)
+                else if (e is ErrorEventArgs errorArgs)
                 {
-                    OnError?.Invoke(this, e as ErrorEventArgs);
+                    OnError?.Invoke(this, errorArgs);
                 }
             }
         }
+#else
+        public void Update() { }
 #endif
 
         [System.Diagnostics.Conditional("UNITY_WEB_SOCKET_LOG")]

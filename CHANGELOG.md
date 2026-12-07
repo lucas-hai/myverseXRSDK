@@ -6,6 +6,17 @@
 
 ---
 
+## [3.3.5] - 2026-12-07
+
+### Fixed
+- **WebSocket 握手取消、重连退避状态同步与房间轮询自愈修复**：
+  - 修复 `WebSocket.CloseAsync()` 在 `Connecting` 阶段直接返回导致连接超时后遗留后台幽灵连接的问题：为 `ClientWebSocket` 接入 `CancellationTokenSource` 与 15s `KeepAliveInterval`，非 `Open` 状态关闭时立即 `Cancel + Abort + Dispose`，并收口发送队列并发锁。
+  - 修复重连期间 `MVXRSDK.IsConnected` 假阳性、被服务端踢线 `[3]` 后状态未同步，以及失败回调重入 `SendMessage` 触发空指针或集合修改异常的问题；移除 `SocketSystem.m_IsLogin` 首次连房全败后的永久锁死隐患。
+  - 修复“握手即断”无限 2s 重连风暴：`SocketModule` 改为待 `RoomManager` 登录确认成功（`ConfirmSession`）后才清零重连计数，登录报错或超时转入 `NotifyLoginFailed` 退避重试。
+  - `RoomModule` 增加轮询防重叠守卫，修复连接期间单次 HTTP 超时误改 `Undistributed` 的问题；支持未经空字符串直接切换新房间 IP，以及长时断网耗尽重试（非踢线）后的同房间轮询自愈，重登成功后 `NetworkFailureHUD` 自动隐藏。
+
+---
+
 ## [3.3.4] - 2026-12-04
 
 ### Fixed

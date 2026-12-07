@@ -12,28 +12,22 @@ namespace MyVerseXRSDK
         private static SocketModule m_Server;
 
         /// <summary>
-        /// 是否正在登录过程中
-        /// </summary>
-        private static bool m_IsLogin;
-
-        /// <summary>
         /// 当前 WebSocket 是否处于已连接状态。SDK 初始化前为 false。
         /// SDK 内部使用；业务方请用 <see cref="MVXRSDK.IsConnected"/>（v2 API）。
         /// </summary>
         internal static bool IsConnect => m_Server != null && m_Server.IsConnect;
 
+        /// <summary>重连次数耗尽进入 Failed 且非服务端主动踢线时，允许后续轮询恢复连通后触发自愈重连。</summary>
+        internal static bool CanSelfHealReconnect => m_Server != null && m_Server.IsFailed && !m_Server.IsKicked;
+
         public static void Init()
         {
-
             m_Server = new SocketModule();
-
         }
 
         public static void OnUpdate()
         {
-
-            m_Server.OnUpdate();
-
+            m_Server?.OnUpdate();
         }
 
         public static void Clear()
@@ -46,14 +40,17 @@ namespace MyVerseXRSDK
         }
 
         /// <summary>
-        /// SDK UnInit 末尾调用：释放 SocketModule 实例引用 + 重置登录标志，避免二次 Init 时静态字段残留。
+        /// SDK UnInit 末尾调用：释放 SocketModule 实例引用，避免二次 Init 时静态字段残留。
         /// 必须在 Clear()（断连）之后调用，确保 WebSocket 已关闭。
         /// </summary>
         internal static void ResetAfterUnInit()
         {
             m_Server = null;
-            m_IsLogin = false;
         }
+
+        internal static void ConfirmSession() => m_Server?.ConfirmSession();
+
+        internal static void NotifyLoginFailed() => m_Server?.NotifyLoginFailed();
 
 
         #region Protobuf 反序列化兜底
@@ -109,19 +106,14 @@ namespace MyVerseXRSDK
 
         public static void ConnectServer(string ip, Action<bool> callBack)
         {
-
-            if (m_IsLogin || m_Server.IsConnect)
+            if (m_Server == null || m_Server.IsConnect)
             {
                 return;
             }
+            // 先移除再注册，防止换房或自愈重连时重复叠加 OnUpdate 委托
+            MonoSystem.RemoveUpdateListener(OnUpdate);
             MonoSystem.AddUpdateListener(OnUpdate);
-            m_IsLogin = true;
-            m_Server.Connect(ip, (bool isResult) =>
-            {
-                m_IsLogin = false;
-                callBack?.Invoke(isResult);
-
-            });
+            m_Server.Connect(ip, callBack);
         }
 
 

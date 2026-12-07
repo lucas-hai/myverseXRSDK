@@ -9,11 +9,13 @@ namespace MyVerseXRSDK
         public static void Init()
         {
             EventSystem.AddEventListener(MVXRSDKEventType.SOCKET_RECONNECT_FAILED, Show);
+            EventSystem.AddEventListener(MVXRSDKEventType.LOGIN_SUCCESS, Hide);
         }
 
         public static void UnInit()
         {
             EventSystem.RemoveEventListener(MVXRSDKEventType.SOCKET_RECONNECT_FAILED, Show);
+            EventSystem.RemoveEventListener(MVXRSDKEventType.LOGIN_SUCCESS, Hide);
             Hide();
         }
 

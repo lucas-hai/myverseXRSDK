@@ -60,6 +60,8 @@ namespace MyVerseXRSDK
         /// </remarks>
         void CloseAsync();
 
+        void Update();
+
         /// <summary>
         /// Sends the specified data asynchronously using the WebSocket connection.
         /// </summary>
