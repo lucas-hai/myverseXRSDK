@@ -74,8 +74,20 @@ namespace MyVerseXRSDK
         internal long BeginSession(string roomId)
         {
             long epoch = ++nextEpoch;
-            SetCurrent(new SessionSnapshot(epoch, SessionState.Joined, roomId));
+            SetCurrent(new SessionSnapshot(epoch, SessionState.Joined, roomId), true);
             return epoch;
+        }
+
+        /// <summary>同房间断线重连成功时复用当前 Epoch 与远端设备表，避免误停独立推流会话。</summary>
+        internal long ResumeOrBeginSession(string roomId, bool preserveSameRoom)
+        {
+            if (preserveSameRoom && Current.Epoch > 0 && !string.IsNullOrEmpty(Current.RoomId) &&
+                string.Equals(Current.RoomId, roomId, StringComparison.Ordinal))
+            {
+                SetCurrent(new SessionSnapshot(Current.Epoch, SessionState.Joined, roomId), false);
+                return Current.Epoch;
+            }
+            return BeginSession(roomId);
         }
 
         internal SdkResult ValidateWriter(long epoch)
@@ -135,12 +147,13 @@ namespace MyVerseXRSDK
         internal void ReceiveAdmission(GameStartRequest request) => AdmissionReceived?.Invoke(request);
         internal void ReceiveSelection(DirectorSelection selection) => SelectionReceived?.Invoke(selection);
 
-        private void SetCurrent(SessionSnapshot snapshot)
+        private void SetCurrent(SessionSnapshot snapshot, bool? clearDevicesOverride = null)
         {
             long revision = ++notificationRevision;
             Current = snapshot;
             context.Log.Write(SdkLogLevel.Info, "Session", "会话状态：" + snapshot.State, sessionEpoch: snapshot.Epoch);
-            if (snapshot.State != SessionState.Reconnecting) DeviceStore.Clear();
+            bool clearDevices = clearDevicesOverride ?? (snapshot.State != SessionState.Reconnecting);
+            if (clearDevices) DeviceStore.Clear();
             var internalCallbacks = SessionChanged;
             if (internalCallbacks != null)
                 foreach (Action<SessionSnapshot> callback in internalCallbacks.GetInvocationList())

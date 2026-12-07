@@ -60,7 +60,7 @@
 ### 03：准入通知与独立远端录制
 
 - Play 自动连接中控并订阅 `Admission.StartRequested`。准入只是通知，示例不自动开局、扣费或录制，也不启用推流。
-- `业务/远端录制10秒` 按 Inspector 的录制配置发送独立限时录制命令：`Recording Target Kind` 支持 `Device`（留空 `Recording Target Id` 时默认用本机设备标识）与 `Camera`（填房间摄像头编号，如 `1`），可配时长与文件名；无需申请机位，也不等同于 07 机位申请里的 `Record`。
+- `业务/按配置发起远端录制` 按 Inspector 的录制配置发送独立限时录制命令：`Recording Target Kind` 支持 `Device`（留空 `Recording Target Id` 时默认用本机设备标识）与 `Camera`（填房间摄像头编号，如 `1`），可配时长与文件名；无需申请机位，也不等同于 07 机位申请里的 `Record`。
 - 真实摄像头录制可按需勾选云台参数（不勾选对应开关则不写入协议字段，保持原地直接录）：`Recording Preset`（`0–254`，`0` 为初始 `#0` 正中心）、`Recording Delay Seconds`（`0` 同时开录，`> 0` 延迟秒数，`-1` 播控检测电机停稳即录）、`Recording Reset After`（录完是否归位 `#0` 正中心，显式 `false` 也会透传）。
 - 命令受理不代表录制文件已经生成。`业务/取消本地等待` 不撤回远端操作；远端结果未知时不自动重试。
 

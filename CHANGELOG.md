@@ -6,6 +6,13 @@
 
 ---
 
+## [4.0.0-preview.7] - 2026-12-07
+
+- 修复同房间 WebSocket 重连代次与推流保护：`NativeSessionConnection` 在重连握手与重登期间保持 `SessionState.Reconnecting`，`SessionService.ResumeOrBeginSession` 在重连回同一 `RoomId` 时复用当前 `SessionEpoch` 并保留 `DeviceStore` 远端设备缓存，不再因 `Epoch` 递增而误停正在进行的独立 WHIP 推流。
+- 修复“握手即断”无限重连风暴与登录失败死锁：`SocketMessageTransport` 改为在 `logic.Binding` 登录确认成功后（`ConfirmSession`）才重置重连计数，登录报错或超时转入 `FailSession` 关闭套接口并执行指数退避重试。
+- 增加长时断网耗尽重试后的轮询自愈：因网络中断进入 `SessionState.Failed` 后，中控分配轮询一旦恢复连通并返回原房间地址将自动重连恢复（服务端主动踢线 `[3]` 除外，避免抢连死循环）。
+- 加固底层 WebSocket 握手与保活：`WebSocketUpgrade` 为 `TcpClient.ConnectAsync` / TLS 握手绑定 `CancellationToken` 关闭回调，开启系统 TCP `KeepAlive` 并将 WebSocket 保活间隔收紧至 15 秒；同时修正 `03_Business` 示例录制菜单文案为 `业务/按配置发起远端录制`。
+
 ## [4.0.0-preview.6] - 2026-12-04
 
 - `StreamingService` 升级 `WebRTC.Update()` 为客户端推流域常驻驱动（安全释放后统一停止），消除跨多轮推流频繁启停协程及早于 `VideoStreamTrack` 延迟释放窗口停泵导致的渲染线程悬垂纹理缓冲；`WebRtcMediaPeer.Dispose` 时优先停用音视频轨道切断送帧以加速硬件编码器释放。

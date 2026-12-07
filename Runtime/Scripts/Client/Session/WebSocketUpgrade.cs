@@ -20,8 +20,15 @@ namespace MyVerseXRSDK
 
         internal static async Task<ManagedWebSocket> Connect(TcpClient client, Uri endpoint, CancellationToken cancellation)
         {
+            // ConnectAsync 与 TLS 握手不直接接收 CancellationToken，注册取消回调立即关闭底层套接口以解除阻塞
+            using var cancelRegistration = cancellation.Register(() =>
+            {
+                try { client.Dispose(); }
+                catch (ObjectDisposedException) { }
+            });
             await client.ConnectAsync(endpoint.DnsSafeHost, endpoint.Port).ConfigureAwait(false);
             cancellation.ThrowIfCancellationRequested();
+            ConfigureSocketKeepAlive(client);
             Stream stream = client.GetStream();
             try
             {
@@ -41,13 +48,23 @@ namespace MyVerseXRSDK
                 string response = await ReadHeaders(stream, cancellation).ConfigureAwait(false);
                 ValidateResponse(response, key);
                 cancellation.ThrowIfCancellationRequested();
-                return ManagedWebSocket.CreateFromStream(stream, false, null, TimeSpan.FromSeconds(30));
+                return ManagedWebSocket.CreateFromStream(stream, false, null, TimeSpan.FromSeconds(15));
             }
             catch
             {
                 stream.Dispose();
                 throw;
             }
+        }
+
+        private static void ConfigureSocketKeepAlive(TcpClient client)
+        {
+            try
+            {
+                client.NoDelay = true;
+                client.Client?.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.KeepAlive, true);
+            }
+            catch (Exception) { }
         }
 
         private static string CreateKey()

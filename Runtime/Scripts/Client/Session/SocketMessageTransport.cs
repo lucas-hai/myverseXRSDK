@@ -77,7 +77,7 @@ namespace MyVerseXRSDK
             opened = () =>
             {
                 if (disposed || generation != attemptGeneration) return;
-                reconnectAttempts = 0;
+                // 仅标记传输层连通；重连预算须待上层业务登录成功后由 ConfirmSession 清零，防止“握手即断”无限风暴
                 SetState(TransportState.Connected);
             };
             received = data => { if (!disposed && generation == attemptGeneration) Receive(data); };
@@ -216,6 +216,13 @@ namespace MyVerseXRSDK
             }
             FailPending(-1);
         }
+
+        public void ConfirmSession()
+        {
+            if (!disposed) reconnectAttempts = 0;
+        }
+
+        public void FailSession() => HandleFailure();
 
         public void Disconnect()
         {

@@ -115,7 +115,7 @@ namespace MyVerseXRSDK.EditorDemos
             closing.Admission.StartRequested -= OnAdmission;
             closing.Shutdown(result => { if (ReferenceEquals(Client, closing)) Client = null; LastOperation = null; DemoConsole.Result(this, "关闭", result); });
         }
-        [ContextMenu("业务/远端录制10秒")]
+        [ContextMenu("业务/按配置发起远端录制")]
         private void RecordFromMenu() => StartRecording();
         /// <summary>仅取消本地等待，不撤回远端已执行的命令。</summary>
         [ContextMenu("业务/取消本地等待")]

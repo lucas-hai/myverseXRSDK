@@ -11,6 +11,8 @@ namespace MyVerseXRSDK
         IDisposable Subscribe(string messageType, Action<int, byte[]> callback);
         IDisposable Send(string api, byte[] payload, Action<int, byte[]> callback = null);
         void Connect(string address);
+        void ConfirmSession();
+        void FailSession();
         void Disconnect();
         void Tick();
     }

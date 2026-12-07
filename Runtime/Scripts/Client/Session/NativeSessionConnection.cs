@@ -23,6 +23,8 @@ namespace MyVerseXRSDK
         private bool requestPending;
         private bool active;
         private bool onlineReported;
+        private bool reconnecting;
+        private bool kicked;
         private bool disposed;
         internal string BillingBaseUrl { get; private set; }
         internal ICommandTransport Commands => commands;
@@ -126,9 +128,23 @@ namespace MyVerseXRSDK
 
         private void ApplyAllocation(string address)
         {
-            if (string.Equals(address ?? string.Empty, roomAddress ?? string.Empty, StringComparison.Ordinal)) return;
+            if (string.Equals(address ?? string.Empty, roomAddress ?? string.Empty, StringComparison.Ordinal))
+            {
+                // 房间未解散但此前因网络中断耗尽重试进入 Failed（非服务端主动踢线）时，中控轮询恢复后自愈重连
+                if (!string.IsNullOrWhiteSpace(address) && session.State == SessionState.Failed && !kicked)
+                {
+                    long current = generation;
+                    ++loginAttempt;
+                    reconnecting = !string.IsNullOrEmpty(session.Current.RoomId);
+                    session.UpdateConnection(reconnecting ? SessionState.Reconnecting : SessionState.Connecting);
+                    if (IsCurrent(current)) commands.Connect(address);
+                }
+                return;
+            }
             long captured = generation;
             ++loginAttempt;
+            reconnecting = false;
+            kicked = false;
             // 旧目标先退役；结束通知的同步回调不能重新连接已解散的房间。
             roomAddress = null;
             ReportOnline(false);
@@ -147,14 +163,20 @@ namespace MyVerseXRSDK
             switch (state)
             {
                 case TransportState.Connected: RequestLogin(); break;
-                case TransportState.Connecting: session.UpdateConnection(SessionState.Connecting); break;
+                case TransportState.Connecting:
+                    session.UpdateConnection(reconnecting && !string.IsNullOrEmpty(session.Current.RoomId)
+                        ? SessionState.Reconnecting : SessionState.Connecting);
+                    break;
                 case TransportState.WaitingRetry:
                     ++loginAttempt;
+                    reconnecting = true;
                     session.UpdateConnection(SessionState.Reconnecting);
                     break;
                 case TransportState.Failed:
                 case TransportState.Kicked:
                     ++loginAttempt;
+                    reconnecting = false;
+                    if (state == TransportState.Kicked) kicked = true;
                     Fail(SdkResult.Fail(SdkErrorCode.TransportFailed,
                         state == TransportState.Kicked ? "设备被服务端踢线" : "房间重连次数耗尽"));
                     break;
@@ -165,7 +187,8 @@ namespace MyVerseXRSDK
         {
             long attempt = ++loginAttempt;
             long captured = generation;
-            session.UpdateConnection(SessionState.Authenticating);
+            bool preserveRoom = reconnecting && !string.IsNullOrEmpty(session.Current.RoomId);
+            session.UpdateConnection(preserveRoom ? SessionState.Reconnecting : SessionState.Authenticating);
             if (!IsCurrent(captured) || attempt != loginAttempt) return;
             var request = new Login.Types.Request { Token = context.Options.DeviceId };
             commands.Send("logic.Binding", request.ToByteArray(), (code, data) =>
@@ -173,8 +196,16 @@ namespace MyVerseXRSDK
                 if (!IsCurrent(captured) || attempt != loginAttempt) return;
                 if (code != 0 || !ProtocolMapper.TryParse(Login.Types.Response.Parser, data, out var response, context.Log) ||
                     string.IsNullOrEmpty(response.RoomAddress?.RoomId))
-                { Fail(SdkResult.Fail(SdkErrorCode.InvalidResponse, "房间登录未成功或响应缺少房间标识")); return; }
-                long epoch = session.BeginSession(response.RoomAddress.RoomId);
+                {
+                    session.ReportError(SdkResult.Fail(SdkErrorCode.InvalidResponse, "房间登录未成功或响应缺少房间标识"));
+                    commands.FailSession();
+                    return;
+                }
+                bool resume = reconnecting;
+                reconnecting = false;
+                kicked = false;
+                commands.ConfirmSession();
+                long epoch = session.ResumeOrBeginSession(response.RoomAddress.RoomId, resume);
                 if (!IsCurrent(captured) || epoch != session.Current.Epoch || !session.Current.IsJoined) return;
                 if (response.RegionInfo != null) receiver.ApplyRegion(response.RegionInfo);
                 if (!IsCurrent(captured) || epoch != session.Current.Epoch || !session.Current.IsJoined) return;
@@ -206,6 +237,8 @@ namespace MyVerseXRSDK
             if (!IsActive || string.IsNullOrEmpty(roomAddress)) return;
             ++generation;
             ++loginAttempt;
+            reconnecting = false;
+            kicked = false;
             httpRequest?.Dispose();
             requestPending = false;
             nextPoll = now();
