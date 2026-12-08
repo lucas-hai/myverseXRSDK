@@ -1,4 +1,5 @@
 using System;
+using System.Threading;
 using Unity.WebRTC;
 using UnityEngine;
 
@@ -30,6 +31,7 @@ namespace MyVerseXRSDK
         private double connectedAt = -1;
         private double disconnectedAt = -1;
         private long epoch;
+        private bool IsHostDestroying => host == null || host.IsDestroying;
         public bool IsReleased { get; private set; }
         public bool AudioDrainPending => closing && pump != null && !pump.IsDrained;
         public event Action<string> LocalOffer;
@@ -143,10 +145,11 @@ namespace MyVerseXRSDK
         private void ReleaseWhenSafe()
         {
             if (IsReleased) return;
+            bool hostDestroying = IsHostDestroying;
             if (nativeReleased)
             {
-                // 等待 PICO/Android 底层编码线程完成 MediaCodec 异步释放后再允许重建
-                if (!hadNativeMedia || !Application.isPlaying || options.ReconnectCooldownSeconds <= 0 ||
+                // 等待 PICO/Android 底层编码线程完成 MediaCodec 异步释放后再允许重建；宿主销毁时跳过冷却同步收敛
+                if (!hadNativeMedia || !Application.isPlaying || hostDestroying || options.ReconnectCooldownSeconds <= 0 ||
                     Time.realtimeSinceStartupAsDouble - nativeReleasedAt >= options.ReconnectCooldownSeconds)
                 {
                     if (update != null) { host.Cancel(update); update = null; }
@@ -154,19 +157,33 @@ namespace MyVerseXRSDK
                 }
                 return;
             }
-            if (pump != null && !pump.IsDrained) return;
+            if (pump != null && !pump.IsDrained)
+            {
+                if (!hostDestroying || !WaitAudioDrainOnHostDestroy()) return;
+            }
             if (pendingStats != null)
             {
-                if (!pendingStats.IsDone) return;
-                pendingStats.Value?.Dispose();
-                pendingStats = null;
+                if (!pendingStats.IsDone)
+                {
+                    if (!hostDestroying) return;
+                    pendingStats = null;
+                }
+                else
+                {
+                    pendingStats.Value?.Dispose();
+                    pendingStats = null;
+                }
             }
             try
             {
                 if (feeder != null)
                 {
-                    if (Application.isPlaying) UnityEngine.Object.Destroy(feeder.gameObject);
-                    else UnityEngine.Object.DestroyImmediate(feeder.gameObject);
+                    feeder.StopFeeding();
+                    if (!hostDestroying)
+                    {
+                        if (Application.isPlaying) UnityEngine.Object.Destroy(feeder.gameObject);
+                        else UnityEngine.Object.DestroyImmediate(feeder.gameObject);
+                    }
                     feeder = null;
                 }
                 peer?.Close();
@@ -176,7 +193,7 @@ namespace MyVerseXRSDK
                 pump = null;
                 nativeReleased = true;
                 nativeReleasedAt = Time.realtimeSinceStartupAsDouble;
-                if (!hadNativeMedia || !Application.isPlaying || options.ReconnectCooldownSeconds <= 0)
+                if (!hadNativeMedia || !Application.isPlaying || hostDestroying || options.ReconnectCooldownSeconds <= 0)
                 {
                     if (update != null) { host.Cancel(update); update = null; }
                     IsReleased = true;
@@ -186,8 +203,21 @@ namespace MyVerseXRSDK
             {
                 if (releaseErrorReported) return;
                 releaseErrorReported = true;
-                host.Log.Write(SdkLogLevel.Error, "Streaming", "[MVXRSDK][Media] native资源尚未安全释放，保持Stopping：" + error);
+                host?.Log.Write(SdkLogLevel.Error, "Streaming", "[MVXRSDK][Media] native资源尚未安全释放，保持Stopping：" + error);
             }
+        }
+
+        private bool WaitAudioDrainOnHostDestroy()
+        {
+            // 宿主进入 OnDestroy 后不再有后续帧回调，有限自旋等待微秒级在途 OnAudioFilterRead 退出。
+            var spinner = new SpinWait();
+            int startTick = Environment.TickCount;
+            while (!pump.IsDrained)
+            {
+                if (unchecked(Environment.TickCount - startTick) >= 25) return false;
+                spinner.SpinOnce();
+            }
+            return true;
         }
     }
 }

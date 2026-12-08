@@ -16,6 +16,10 @@ namespace MyVerseXRSDK
         internal ICommandTransport Commands => native?.Commands;
         internal SdkLogger Log => context.Log;
         internal string BillingBaseUrl => native?.BillingBaseUrl ?? context.Options.Session.BillingBaseUrl;
+        internal string ControlServerBaseUrl => native?.ControlServerBaseUrl ??
+            (context.Options.Session.Mode == SessionConnectionMode.ControlServer && !string.IsNullOrWhiteSpace(context.Options.Session.ControlServerUrl)
+                ? context.Options.Session.ControlServerUrl.TrimEnd('/')
+                : string.Empty);
         public SessionSnapshot Current { get; private set; } = new SessionSnapshot(0, SessionState.Disabled, "");
         public event Action<SessionSnapshot> Changed;
 

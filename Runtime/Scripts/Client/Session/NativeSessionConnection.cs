@@ -27,6 +27,7 @@ namespace MyVerseXRSDK
         private bool kicked;
         private bool disposed;
         internal string BillingBaseUrl { get; private set; }
+        internal string ControlServerBaseUrl { get; private set; }
         internal ICommandTransport Commands => commands;
         private bool IsActive => active && !disposed && !context.IsDisposed && !context.IsClosing;
 
@@ -63,26 +64,52 @@ namespace MyVerseXRSDK
             {
                 if (!IsCurrent(captured)) return;
                 requestPending = false;
-                if (!reply.Result.Success) { Fail(reply.Result); return; }
+                if (!reply.Result.Success)
+                {
+                    ScheduleDiscoveryRetry();
+                    Fail(reply.Result);
+                    return;
+                }
                 try
                 {
                     var response = JObject.Parse(reply.Body);
                     var data = response["data"];
                     if (response["code"] == null || response.Value<int>("code") != 0 || data == null)
-                    { Fail(SdkResult.Fail(SdkErrorCode.InvalidResponse, "目录响应无有效配置")); return; }
-                    BillingBaseUrl = (string)data["baseUrl"];
+                    {
+                        ScheduleDiscoveryRetry();
+                        Fail(SdkResult.Fail(SdkErrorCode.InvalidResponse, "目录响应无有效配置"));
+                        return;
+                    }
+                    string discoveredBillingUrl = (string)data["baseUrl"];
+                    if (!string.IsNullOrWhiteSpace(discoveredBillingUrl))
+                        BillingBaseUrl = discoveredBillingUrl.Trim();
                     ConfigureControl((string)data["serveIp"]);
                 }
-                catch (Exception error) { Fail(SdkResult.Fail(SdkErrorCode.InvalidResponse, "目录响应解析失败：" + error.Message)); }
+                catch (Exception error)
+                {
+                    ScheduleDiscoveryRetry();
+                    Fail(SdkResult.Fail(SdkErrorCode.InvalidResponse, "目录响应解析失败：" + error.Message));
+                }
             });
+        }
+
+        private void ScheduleDiscoveryRetry()
+        {
+            if (context.Options.Session.Mode == SessionConnectionMode.Directory)
+                nextPoll = now() + context.Options.Session.AllocationIntervalSeconds;
         }
 
         private void ConfigureControl(string url)
         {
             if (!Uri.TryCreate(url, UriKind.Absolute, out var address) ||
                 (address.Scheme != Uri.UriSchemeHttp && address.Scheme != Uri.UriSchemeHttps))
-            { Fail(SdkResult.Fail(SdkErrorCode.InvalidResponse, "中控地址无效")); return; }
-            allocationUrl = url.TrimEnd('/') + "/v1/open/api/device?id=" + Uri.EscapeDataString(context.Options.DeviceId);
+            {
+                ScheduleDiscoveryRetry();
+                Fail(SdkResult.Fail(SdkErrorCode.InvalidResponse, "中控地址无效"));
+                return;
+            }
+            ControlServerBaseUrl = url.TrimEnd('/');
+            allocationUrl = ControlServerBaseUrl + "/v1/open/api/device?id=" + Uri.EscapeDataString(context.Options.DeviceId);
             session.UpdateConnection(SessionState.Allocating);
             nextPoll = now();
         }
@@ -92,7 +119,12 @@ namespace MyVerseXRSDK
             if (!IsActive) return;
             commands.Tick();
             if (!IsActive) return;
-            if (requestPending || string.IsNullOrEmpty(allocationUrl) || now() < nextPoll) return;
+            if (requestPending || now() < nextPoll) return;
+            if (string.IsNullOrEmpty(allocationUrl))
+            {
+                if (context.Options.Session.Mode == SessionConnectionMode.Directory) Discover();
+                return;
+            }
             long captured = generation;
             requestPending = true;
             httpRequest = http.Begin("GET", allocationUrl, null, reply =>

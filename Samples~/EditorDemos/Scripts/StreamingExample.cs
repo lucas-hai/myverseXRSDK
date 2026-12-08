@@ -71,7 +71,13 @@ namespace MyVerseXRSDK.EditorDemos
             return result;
         }
         /// <summary>清除手动源，不主动结束已有媒体会话。</summary>
-        public SdkResult ClearSource() => Running ? Client.Streaming.ClearSource() : SdkResult.Fail(SdkErrorCode.InvalidState, "客户端未运行");
+        public SdkResult ClearSource()
+        {
+            if (!Running) return SdkResult.Fail(SdkErrorCode.InvalidState, "客户端未运行");
+            var result = Client.Streaming.ClearSource();
+            if (result.Success) preview = null;
+            return result;
+        }
         private bool Running => Client != null && Client.State == SdkClientState.Running;
         /// <summary>仅准备External客户端与画面源，不发起WHIP；已有手动源保持不变。</summary>
         public SdkResult PrepareDirectStream()

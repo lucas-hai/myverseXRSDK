@@ -11,7 +11,7 @@ namespace MyVerseXRSDK.EditorDemos.Editor
     public static class EditorDemoSceneBuilder
     {
         private const string Root = "Assets/EditorDemoGenerated";
-        private static readonly string[] Names = { "01_Connection", "02_Spatial", "03_Business", "04_Streaming", "05_CrossSceneA", "06_CrossSceneB", "07_ControlledStreaming" };
+        private static readonly string[] Names = { "01_Connection", "02_Spatial", "03_Business", "04_Streaming", "05_CrossSceneA", "06_CrossSceneB", "07_ControlledStreaming", "08_Vest" };
 
         [MenuItem("MyVerse/Editor接入Demo/生成全新场景副本")]
         public static void Generate()
@@ -27,9 +27,10 @@ namespace MyVerseXRSDK.EditorDemos.Editor
             {
                 var visuals = new EditorDemoVisuals(Root);
                 var profile = CreateStreamingProfile(Root);
-                foreach (string name in Names) BuildScene(name, visuals, profile);
+                var vestClip = CreateVestClip(Root);
+                foreach (string name in Names) BuildScene(name, visuals, profile, Root, vestClip);
                 LinkPair();
-                Debug.Log("[Editor Demo] 七个独立场景生成完成；未修改Build Settings。");
+                Debug.Log("[Editor Demo] 八个独立场景生成完成；未修改Build Settings。");
             }
             finally { EditorSceneManager.RestoreSceneManagerSetup(setup); }
         }
@@ -68,14 +69,29 @@ namespace MyVerseXRSDK.EditorDemos.Editor
         }
         private static StreamConfigAsset CreateStreamingProfile(string outputRoot)
         {
-            AssetDatabase.CreateFolder(outputRoot, "Config");
+            if (!AssetDatabase.IsValidFolder(outputRoot + "/Config")) AssetDatabase.CreateFolder(outputRoot, "Config");
             var profile = ScriptableObject.CreateInstance<StreamConfigAsset>();
             profile.StreamMaxLongSide = 640; // 保留示例预览的低开销规格，而非修改 SDK 默认值。
             AssetDatabase.CreateAsset(profile, outputRoot + "/Config/EditorDemoStreamConfig.asset");
             return profile;
         }
 
-        private static void BuildScene(string name, EditorDemoVisuals visuals, StreamConfigAsset profile, string outputRoot = Root)
+        private static VestHapticClip CreateVestClip(string outputRoot)
+        {
+            if (!AssetDatabase.IsValidFolder(outputRoot + "/Config")) AssetDatabase.CreateFolder(outputRoot, "Config");
+            var clip = ScriptableObject.CreateInstance<VestHapticClip>();
+            clip.region = VestRegion.LeftChest;
+            clip.steps = new[]
+            {
+                VestHapticStep.Vibrate(0.12f, 0.55f, VestEnvelope.Pulse),
+                VestHapticStep.Pause(0.10f),
+                VestHapticStep.Vibrate(0.16f, 0.80f, VestEnvelope.Pulse)
+            };
+            AssetDatabase.CreateAsset(clip, outputRoot + "/Config/EditorDemoVestClip.asset");
+            return clip;
+        }
+
+        private static void BuildScene(string name, EditorDemoVisuals visuals, StreamConfigAsset profile, string outputRoot = Root, VestHapticClip vestClip = null)
         {
             var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Additive);
             SceneManager.SetActiveScene(scene);
@@ -94,6 +110,10 @@ namespace MyVerseXRSDK.EditorDemos.Editor
                         break;
                     case "03_Business":
                         entry.AddComponent<BusinessExample>();
+                        break;
+                    case "08_Vest":
+                        var vest = entry.AddComponent<VestExample>();
+                        vest.hapticClip = vestClip;
                         break;
                     case "04_Streaming":
                         var streaming = entry.AddComponent<StreamingExample>();

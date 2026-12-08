@@ -19,8 +19,11 @@ namespace MyVerseXRSDK
         public DirectorService Director { get; }
         public RecordingService Recording { get; }
         public StreamingService Streaming { get; }
+        public VestService Vest { get; }
         public DiagnosticsService Diagnostics => context.Diagnostics;
         internal SdkLogger Log => context.Log;
+        internal SdkRuntimeHost Host => context.Host;
+        internal bool IsHostDead => context.Host == null || context.Host.IsDestroying;
 
         internal SdkClient(long runtimeId, SdkOptions options, Action<SdkClient> release,
             Func<SdkRuntimeContext, SessionService, DirectorService, StreamingService> createStreaming = null)
@@ -40,6 +43,8 @@ namespace MyVerseXRSDK
                 Director = new DirectorService(context, Session, () => Session.Commands);
                 Recording = new RecordingService(context, () => Session.Commands);
                 Streaming = createStreaming != null ? createStreaming(context, Session, Director) : new StreamingService(context, Session, Director);
+                Vest = new VestService(context, () => Session.ControlServerBaseUrl,
+                    new UnityHttpRequestRunner(context.Host, options.Session.RequestTimeoutSeconds));
                 context.Host.LateTick = () => { if (State == SdkClientState.Running) Streaming.TickSource(); };
                 Session.Error += OnSessionError;
                 if (options.ShowNetworkFailureHud) failureHud = new NetworkFailurePresenter(Session, Space);
@@ -57,6 +62,7 @@ namespace MyVerseXRSDK
             if (Session != null) Session.Error -= OnSessionError;
             Cleanup(() => failureHud?.Dispose());
             Cleanup(() => Streaming?.BeginShutdown());
+            Cleanup(() => Vest?.Dispose());
             Cleanup(() => Director?.Dispose());
             Cleanup(() => Recording?.Dispose());
             Cleanup(() => Billing?.Dispose());
@@ -94,6 +100,7 @@ namespace MyVerseXRSDK
             }
             context.IsRunning = true;
             State = SdkClientState.Running;
+            if (context.Options.EnableVest) Vest.StartInternal();
             context.Log.Write(SdkLogLevel.Info, "Runtime", "客户端本地运行已启动");
             return SdkResult.Ok;
         }
@@ -106,6 +113,7 @@ namespace MyVerseXRSDK
             Devices.Tick(UnityEngine.Time.realtimeSinceStartup, UnityEngine.Time.unscaledDeltaTime);
             Director.Tick(UnityEngine.Time.realtimeSinceStartup);
             Streaming.Tick();
+            Vest.Tick();
         }
 
         private void OnSessionError(SdkResult result) => Diagnostics.Report("Session", result, 0, Session.Current.Epoch);
@@ -136,11 +144,17 @@ namespace MyVerseXRSDK
 
         private void FinishShutdown()
         {
-            if (finishing || State == SdkClientState.Disposed) return;
+            if (State == SdkClientState.Disposed) return;
+            if (finishing)
+            {
+                TryCompleteShutdown();
+                return;
+            }
             finishing = true;
             failureHud?.Dispose();
             Director.Dispose();
             Recording.Dispose();
+            Vest.Dispose();
             Billing.Dispose();
             Admission.Dispose();
             Streaming.BeginShutdown();
@@ -149,7 +163,7 @@ namespace MyVerseXRSDK
             Devices.Dispose();
             Space.Dispose();
             proxies.Dispose();
-            if (!TryCompleteShutdown()) context.Host.Run(WaitForMediaShutdown());
+            if (!TryCompleteShutdown() && !IsHostDead) context.Host.Run(WaitForMediaShutdown());
         }
 
         private System.Collections.IEnumerator WaitForMediaShutdown()

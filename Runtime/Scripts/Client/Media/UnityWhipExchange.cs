@@ -41,6 +41,15 @@ namespace MyVerseXRSDK
         {
             var request = UnityWebRequest.Delete(location);
             request.timeout = timeoutSeconds;
+            if (!disposed && (host == null || host.IsDestroying))
+            {
+                // 宿主正在销毁时无法继续调度协程，改为独立异步发送并在完成后自释放请求句柄。
+                var operation = request.SendWebRequest();
+                if (operation != null) operation.completed += _ => request.Dispose();
+                else request.Dispose();
+                completed?.Invoke(SdkResult.Ok);
+                return new DisposableAction(null);
+            }
             return Begin(request, result => completed(WhipResponseMapper.MapDelete(result.responseCode,
                 result.result == UnityWebRequest.Result.ConnectionError || result.result == UnityWebRequest.Result.DataProcessingError)));
         }

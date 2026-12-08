@@ -36,6 +36,7 @@
 | 导演机位 | `Director.Request` | 受理后等待中控NotifyLive，不在回调中自行开流 |
 | 直接WHIP | External客户端的`writer.NotifyLive` | 显式联网动作；不是中控登录路径 |
 | 远端录制 | `Recording.Start` | 成功只表示受理，不代表文件落盘 |
+| 触觉马甲 | `SdkOptions.EnableVest`、`client.Vest` | 默认关闭；`Current.IsConnected` 为 true 才可输出震动 |
 | 场景/客户端结束 | 绑定Handle、`ClearSource`、`Shutdown` | 先撤销场景资源引用，等待安全释放，不阻塞主线程 |
 
 示例入口见[包README](../README.md)，实际操作步骤见EditorDemos目录内的README。
@@ -49,7 +50,7 @@ void SdkClient.Shutdown(Action<SdkResult> completed = null);
 void SdkClient.Dispose();
 ```
 
-属性：`RuntimeId`、`State`，以及 `Session / Space / Devices / Admission / Billing / Director / Streaming / Recording / Diagnostics`。
+属性：`RuntimeId`、`State`，以及 `Session / Space / Devices / Admission / Billing / Director / Streaming / Recording / Vest / Diagnostics`。
 
 状态：`Created → Starting → Running → Stopping → Disposed`，启动失败可为 `Faulted`。Running 不表示已联网；Disposed 不可重启。Shutdown 回调执行前本地资源必须安全释放；Dispose 非阻塞，有在途 native 使用时保持 Stopping。
 
@@ -180,7 +181,35 @@ SourceSetResult：Accepted（转移所有权）、Busy、Invalid（后两者不�
 - `StreamConfigAsset.ToMediaOptions()`：完整有效快照；`ApplyTo(StreamingService)`：递增运行版本后整体应用。
 - `MVXRStreamRig.Bind(SdkClient)`：返回 SdkResult，借用指定客户端；组件禁用时释放其音频采集句柄，不释放客户端。
 
-PCM 可在音频线程写入：8k–192kHz，1或2声道、完整采样帧。调用返回后缓冲内容不再被借用。其他Unity操作仍须在主线程执行。
+PCM 可在音频线程写入：8k–192kHz，1–8声道（多声道自动折叠下混为单声道）、完整采样帧。调用返回后缓冲内容不再被借用。其他Unity操作仍须在主线程执行。
+
+## 6.5 触觉马甲（VestService 与 VestHapticClip）
+
+| `VestService` 成员 | 返回/事件类型 | 语义 |
+|---|---|---|
+| `IsEnabled` | `bool` | 当前马甲配对与触觉调度是否已启用 |
+| `Current` | `VestSnapshot` | `State`、`TargetVestName`、`IsConnected` |
+| `LastError` | `SdkResult` | 最近一次中控配对或蓝牙可用性错误 |
+| `Changed` / `Error` | `event Action<VestSnapshot>` / `Action<SdkResult>` | 连接状态变化与告警通知 |
+| `SetEnabled(bool)` | `SdkResult` | 运行期动态开启或关闭马甲（关闭时立即停震、断开连接并上报中控解绑） |
+| `ResolveHitRegion(forward, wearerPos, sourcePos)` | `VestRegion` | 静态辅助：按水平 60° 解算受击身体一侧（重叠或垂直落点回退 `WholeBody`） |
+| `PlayHit(wearer, sourcePos, strength, durationSeconds)` | `SdkResult` | 空间定向受击（默认 `VestStrength.Medium`、`0.2s`）；未穿戴时返回 `NotConnected` |
+| `PlayHit(wearer, sourcePos, clip)` | `SdkResult` | 使用 `VestHapticClip` 资产的节奏响应定向受击，自动重定向到受击身体一侧 |
+| `Play(clip)` / `Play(clip, regionOverride)` | `SdkResult` | 播放 `VestHapticClip` 触觉资产（支持覆盖默认作用部位） |
+| `PlaySequence(steps, region)` | `SdkResult` | 代码构建多段 `VestHapticStep` 序列（支持 `Vibrate` 与 `Pause` 步骤） |
+| `SendImpulse(region, amplitude, durationSeconds, envelope)` | `SdkResult` | 向指定身体区域发送归一化冲量（`amplitude` 范围 `(0, 1]`，时长单位为秒；亦支持 `VestStrength` 重载） |
+| `StopAllPulses()` | `void` | 立即清空尚未发送到硬件的排队触觉段 |
+
+### 触觉资产与值契约
+
+- **`VestHapticClip`（`ScriptableObject`，菜单 `Create → MyVerse XR SDK → Vest Haptic Clip`）**：包含默认作用部位 `region`（`VestRegion`）与时间轴数组 `steps`（`VestHapticStep[]`）；Inspector 内置体感模板与 **▶ 本机马甲试听** 按钮。
+- **`VestConnectionState`**：`Disabled` / `WaitingForAssignment` / `RequestingPermission` / `Scanning` / `Connecting` / `Connected` / `Unavailable`。
+- **`VestRegion`（人体躯干空间部位，屏蔽底层硬件马达编号）**：
+  - 全向与 6 个水平 60° 方位：`WholeBody`、`Front`（`[-30°, 30°)`）、`FrontRight`（`[30°, 90°)`）、`BackRight`（`[90°, 150°)`）、`Back`（`[150°, 210°)`）、`BackLeft`（`[210°, 270°)`）、`FrontLeft`（`[270°, 330°)`）；
+  - 常用解剖部位：`LeftChest`（左胸）、`RightChest`（右胸）、`UpperChest`（上胸）、`Abdomen`（腹部）、`UpperBack`（上背）、`LowerBack`（下背）。
+- **`VestStrength`**：`Light`（轻度，`0.35`）、`Medium`（标准，`0.565`）、`Heavy`（重度，`0.80`）、`Max`（满强，`1.0`）。
+- **`VestEnvelope`**：`Constant`（恒定）、`FadeIn`（渐强）、`FadeOut`（渐弱）、`Pulse`（`0 → amplitude → 0`）、`Dip`（`amplitude → 0 → amplitude`）。
+- **`VestHapticStep`**：提供 `VestHapticStep.Vibrate(durationSeconds, amplitudeOrStrength, envelope)` 与 `VestHapticStep.Pause(durationSeconds)` 显式工厂方法，使用真实时间（不受 `Time.timeScale` 慢动作拉伸）调度。
 
 ## 7. 配置默认值
 
@@ -190,6 +219,7 @@ PCM 可在音频线程写入：8k–192kHz，1或2声道、完整采样帧。调
 |---|---|
 | DeviceId | 必填、非空白、≤64字符，不含空格及 `/ ? #` |
 | EnableStreaming | false；Create时捕获，媒体参数及Rig不能隐式开启 |
+| EnableVest | false；为 true 时 `client.Start()` 自动激活马甲中控轮询与蓝牙配对 |
 | ShowNetworkFailureHud | true；无Head绑定不创建默认视图 |
 | Session.Mode | Directory；另有ControlServer、External |
 | Directory模式入口 | SDK内部固定`http://localhost:8868/v1/vr/service/config`，不提供地址配置项 |
@@ -244,10 +274,13 @@ PCM 可在音频线程写入：8k–192kHz，1或2声道、完整采样帧。调
 | StatisticsIntervalSeconds | 1 |
 | RemoteCleanupSeconds | 2；仅远端清理预算，不强制释放native |
 | AudioDrainWarningSeconds | 5；超过后诊断并继续等安全释放 |
+| ReconnectCooldownSeconds | 0.5；非负，旧原生媒体释放后的硬件编码器冷却秒数，0 禁用等待 |
+| FirstVideoPacketTimeoutSeconds | 1.5；非负，建连后等待首个视频包发出的超时秒数，0 禁用首包探针 |
+| VideoStallTimeoutSeconds | 8；非负，建连后视频轨连续无数据发送的自愈重连超时秒数，0 禁用 |
 | AudioBufferSamples | 32768；正数，仅Create时可设 |
 | RetryDelaysMilliseconds | `[2000,5000,10000]`；元素非负，空数组禁用媒体恢复，不能为null |
 
-浮点超时/间隔须有限正数。协商参数按媒体尝试捕获；更新不缩短当前握手期限。变更输出尺寸须无会话并已清源；换源回调内改尺寸返回 `Busy`，不消耗配置版本。恢复中只改 FPS 不推迟重试；改当前重试间隔，从本次失败时刻重算。
+常规超时/统计间隔须为有限正数；`ReconnectCooldownSeconds`、`FirstVideoPacketTimeoutSeconds`、`VideoStallTimeoutSeconds` 允许 `0` 以显式关闭对应等待或探针。协商参数按媒体尝试捕获；更新不缩短当前握手期限。变更输出尺寸须无会话并已清源；换源回调内改尺寸返回 `Busy`，不消耗配置版本。恢复中只改 FPS 不推迟重试；改当前重试间隔，从本次失败时刻重算。
 
 ## 8. 诊断与错误码
 
@@ -287,7 +320,7 @@ PCM 可在音频线程写入：8k–192kHz，1或2声道、完整采样帧。调
 | MediaFailed / AudioDrainStalled | 4001 / 4002 |
 | InternalError | 9001 |
 
-这些是新C#结果码，不复用3.x数字语义，也不等同于服务端错误码。日志宏 `MVXRSDK_LOG_DISABLED` 只影响残留内部辅助日志类，**不能关闭新实例域的全部诊断**。
+这些是新C#结果码，不复用3.x数字语义，也不等同于服务端错误码。
 
 Protobuf生成类型仍可能在程序集里为public，因为生成文件不手改；它们不属于业务API，不应被宿主业务引用。网络、池、调度、native会话和被动资源组件均由SDK内部管理。
 
@@ -295,4 +328,4 @@ Protobuf生成类型仍可能在程序集里为public，因为生成文件不手
 
 - 实例日志sink已提供，Diagnostics.Error仍只表示结构化错误事件；引擎、第三方native和宿主自行输出的日志不由SDK全局拦截。
 - 空间双向查询已提供TryRoomToWorld/TryWorldToRoom；只有当前有效、未被外部改写的应用参考帧才可转换，StaleHold不当作有效参考帧。
-- WebSocket通过实例自有TCP/TLS流完成异步升级，帧处理使用框架Managed WebSocket；TLS1.2保持证书链/主机名校验，不做证书放行，升级头另有16KiB固定保护。WSS与Android/IL2CPP仍需实际环境回归。
+- WebSocket通过实例自有TCP/TLS流完成异步升级，帧处理使用框架Managed WebSocket；TLS 1.2/1.3 保持证书链/主机名校验，不做证书放行，升级头另有16KiB固定保护。WSS与Android/IL2CPP仍需实际环境回归。

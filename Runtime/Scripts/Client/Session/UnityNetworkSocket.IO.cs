@@ -39,6 +39,7 @@ namespace MyVerseXRSDK
                 if (sender != null) await sender.ConfigureAwait(false);
                 lock (gate)
                 {
+                    ForceAbortLocked();
                     connection?.Dispose();
                     client.Dispose();
                     lifetime?.Dispose();
@@ -60,6 +61,13 @@ namespace MyVerseXRSDK
             {
                 if (!cancellation.IsCancellationRequested)
                     Fail(SdkResult.Fail(SdkErrorCode.TransportFailed, "WebSocket发送失败：" + error.GetType().Name));
+            }
+            finally
+            {
+                lock (gate)
+                {
+                    if (ioStopped) ForceAbortLocked();
+                }
             }
         }
 

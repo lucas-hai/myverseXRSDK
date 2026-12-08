@@ -29,12 +29,31 @@ namespace MyVerseXRSDK.Streaming
             if (!owner.Streaming.IsEnabled) return SdkResult.Fail(SdkErrorCode.Unavailable, "客户端未启用推流；请在创建时设置EnableStreaming");
             if (!ReferenceEquals(client, owner) && streamConfigAsset != null)
             {
-                var configured = streamConfigAsset.ApplyTo(owner.Streaming);
+                var configured = ApplyAssetConfiguration(owner);
                 if (!configured.Success) return configured;
             }
             if (!ReferenceEquals(client, owner)) { m_GameAudio?.Dispose(); m_GameAudio = null; }
             client = owner;
             return RefreshCapture();
+        }
+
+        private SdkResult ApplyAssetConfiguration(SdkClient owner)
+        {
+            MediaOptions options;
+            try { options = streamConfigAsset.ToMediaOptions(); }
+            catch (System.ArgumentException error) { return SdkResult.Fail(SdkErrorCode.InvalidArgument, error.Message); }
+
+            var current = owner.Streaming.GetConfiguration();
+            if (current.Version == int.MaxValue)
+                return SdkResult.Fail(SdkErrorCode.InvalidState, "配置版本已耗尽，请创建新客户端");
+            if (options.AudioBufferSamples != current.AudioBufferSamples)
+            {
+                owner.Log.Write(SdkLogLevel.Warning, "Streaming",
+                    $"Rig 配置资产 AudioBufferSamples({options.AudioBufferSamples}) 与客户端创建值({current.AudioBufferSamples})不同；保持已创建的音频缓冲容量并继续绑定音频");
+                options.AudioBufferSamples = current.AudioBufferSamples;
+            }
+            options.Version = System.Math.Max(options.Version, current.Version + 1);
+            return owner.Streaming.ApplyConfiguration(options);
         }
 
         private void OnEnable()

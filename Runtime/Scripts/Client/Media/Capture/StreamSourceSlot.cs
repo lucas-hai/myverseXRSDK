@@ -51,7 +51,8 @@ namespace MyVerseXRSDK
             {
                 if (!source.IsAvailable || disposed) return SourceSetResult.Invalid;
                 if (ReferenceEquals(Current, source)) return SourceSetResult.Accepted;
-                if (sessionActive && Current != null) return SourceSetResult.Busy;
+                // 手动源在活跃推流期禁止被抢占；但上一次也是导演自动接管的相机源时允许同会话无缝切换新自动相机
+                if (sessionActive && Current != null && !(isAutomatic && automatic)) return SourceSetResult.Busy;
                 var output = getOutput();
                 if (output == null) return SourceSetResult.Invalid;
                 ReleaseCurrent();

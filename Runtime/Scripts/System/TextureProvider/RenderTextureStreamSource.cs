@@ -75,7 +75,10 @@ namespace MyVerseXRSDK
             if (framesPerSecond > 0)
             {
                 if (now < m_NextBlitTimeUnscaled) return;
-                m_NextBlitTimeUnscaled = now + 1.0 / framesPerSecond;
+                // 按固定步长推进节拍相位，消除 72Hz/90Hz 头显渲染周期与 30fps/60fps 非整除时的混叠掉帧；长时间挂起后跳过积压追帧
+                double interval = 1.0 / framesPerSecond;
+                m_NextBlitTimeUnscaled += interval;
+                if (m_NextBlitTimeUnscaled <= now) m_NextBlitTimeUnscaled = now + interval;
             }
             Graphics.Blit(m_External, m_Target);
         }
@@ -83,7 +86,7 @@ namespace MyVerseXRSDK
         private void LogCallbackException(Exception error)
         {
             if (Log != null) Log.Exception("Streaming", error);
-            else MVXRSDKLog.Error(LogSanitizer.Clean(error.ToString()));
+            else Debug.LogError("[MVXRSDK][Error] " + LogSanitizer.Clean(error.ToString()));
         }
 
         public void Dispose()

@@ -28,6 +28,7 @@ namespace MyVerseXRSDK
         private MediaOptions options;
         private readonly Func<double> clock;
         private readonly Action<SdkResult> report;
+        private readonly Func<bool> isHostDestroying;
         private readonly List<Attempt> retiring = new List<Attempt>();
         private Attempt active;
         private string desiredUrl;
@@ -61,15 +62,18 @@ namespace MyVerseXRSDK
             else if (retries > 0) retryAt = retryStartedAt + value.RetryDelaysMilliseconds[retries - 1] / 1000.0;
         }
         internal event Action Starting;
+        internal event Action Renewed;
         internal event Action<StreamingState> Changed;
         internal event Action<StreamingStatistics> StatisticsUpdated;
 
         internal StreamSessionController(SessionService session, StreamSourceSlot sources, Func<RenderTexture> getOutput,
-            Func<IMediaPeer> createPeer, IWhipExchange exchange, MediaOptions options, Func<double> clock, Action<SdkResult> report, bool enabled)
+            Func<IMediaPeer> createPeer, IWhipExchange exchange, MediaOptions options, Func<double> clock, Action<SdkResult> report, bool enabled,
+            Func<bool> isHostDestroying = null)
         {
             this.session = session; this.sources = sources; this.getOutput = getOutput;
             this.createPeer = createPeer; this.exchange = exchange; this.options = options;
             this.clock = clock; this.report = report; this.enabled = enabled;
+            this.isHostDestroying = isHostDestroying;
             session.LiveReceived += OnLive;
             session.SessionChanged += OnSession;
         }
@@ -83,10 +87,13 @@ namespace MyVerseXRSDK
             if (!Uri.TryCreate(url, UriKind.Absolute, out var address) ||
                 (address.Scheme != Uri.UriSchemeHttp && address.Scheme != Uri.UriSchemeHttps))
             { report(SdkResult.Fail(SdkErrorCode.InvalidArgument, "推流地址必须为HTTP或HTTPS地址")); return; }
-            // 同一会话代次且目标 URL 未变：覆盖准备源、握手、推流、等待释放及恢复期，一律视为续期忽略，禁止重入重建
+            // 同一会话代次且目标 URL 未变：覆盖准备源、握手、推流、等待释放及恢复期，一律视为续期复用，不重建 Peer，但通知消费待接管的导演自动相机
             if (desiredUrl == url && desiredEpoch == epoch && !failed &&
                 (active != null || beginning || retiring.Count > 0 || State == StreamingState.Recovering))
+            {
+                Notify(Renewed);
                 return;
+            }
             long revision = ++controlRevision;
             Stop(false);
             // 状态/清源回调可能重入新的控制命令；较旧的调用栈不得覆盖后来的意图。
@@ -121,7 +128,7 @@ namespace MyVerseXRSDK
                 if (controlStartPending && !PrepareSource(revision)) return;
                 attempt = new Attempt { Epoch = desiredEpoch, Url = desiredUrl, StartedAt = clock(), Configuration = options };
                 attempt.Peer = createPeer() ?? throw new InvalidOperationException("媒体会话工厂未返回实例");
-                attempt.Remote = new WhipSessionLease(exchange, options, clock, report);
+                attempt.Remote = new WhipSessionLease(exchange, options, clock, report, isHostDestroying);
                 active = attempt;
                 Subscribe(attempt);
                 var output = getOutput();
@@ -308,7 +315,7 @@ namespace MyVerseXRSDK
             disposed = true;
             session.LiveReceived -= OnLive; session.SessionChanged -= OnSession;
             Stop(); Tick();
-            Starting = null; Changed = null; StatisticsUpdated = null;
+            Starting = null; Renewed = null; Changed = null; StatisticsUpdated = null;
         }
     }
 }

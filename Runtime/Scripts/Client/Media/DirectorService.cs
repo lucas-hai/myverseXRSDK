@@ -8,6 +8,7 @@ namespace MyVerseXRSDK
     /// <summary>导演仲裁与单一候选相机意图。受理、选中通知和本机开流是不同语义。</summary>
     public sealed class DirectorService : IDisposable
     {
+        private const float PostAcceptanceCandidateGraceSeconds = 5f;
         private readonly SdkRuntimeContext context;
         private readonly SessionService session;
         private readonly Func<ICommandTransport> channel;
@@ -74,7 +75,9 @@ namespace MyVerseXRSDK
         {
             operation.Finished -= OnFinished;
             if (ReferenceEquals(pending, operation)) pending = null;
-            if (candidateRequest == operation.RequestId && operation.Outcome.HasValue && !operation.Outcome.Value.Success) ClearIntent();
+            if (candidateRequest != operation.RequestId || !operation.Outcome.HasValue) return;
+            if (!operation.Outcome.Value.Success) ClearIntent();
+            else deadline = Mathf.Min(deadline, Time.realtimeSinceStartup + PostAcceptanceCandidateGraceSeconds);
         }
 
         internal Camera TakeCamera()

@@ -15,6 +15,7 @@ namespace MyVerseXRSDK
         private readonly int maximumBytes;
         private int queuedBytes;
         private bool running;
+        private bool draining;
         private bool closed;
 
         internal SocketSendQueue(int maximumMessages, int maximumBytes)
@@ -30,13 +31,33 @@ namespace MyVerseXRSDK
             if (data == null) return SdkResult.Fail(SdkErrorCode.InvalidArgument, "发送数据不能为空");
             lock (gate)
             {
-                if (closed) return SdkResult.Fail(SdkErrorCode.Disposed, "发送队列已关闭");
+                if (closed || draining) return SdkResult.Fail(SdkErrorCode.Disposed, "发送队列已关闭");
                 if (pending.Count >= maximumMessages || data.Length > maximumBytes - queuedBytes)
                     return SdkResult.Fail(SdkErrorCode.CapacityExceeded, "WebSocket发送队列超出容量");
                 pending.Enqueue(data);
                 queuedBytes += data.Length;
                 available.Release();
                 return SdkResult.Ok;
+            }
+        }
+
+        internal bool BeginDrain()
+        {
+            lock (gate)
+            {
+                if (closed) return false;
+                if (!running || pending.Count == 0)
+                {
+                    closed = true;
+                    pending.Clear();
+                    queuedBytes = 0;
+                    if (running) available.Release();
+                    else available.Dispose();
+                    return false;
+                }
+                draining = true;
+                available.Release();
+                return true;
             }
         }
 
@@ -57,10 +78,19 @@ namespace MyVerseXRSDK
                     lock (gate)
                     {
                         if (closed) return;
+                        if (pending.Count == 0)
+                        {
+                            if (draining) return;
+                            continue;
+                        }
                         data = pending.Dequeue();
                         queuedBytes -= data.Length;
                     }
                     await send(data, cancellation).ConfigureAwait(false);
+                    lock (gate)
+                    {
+                        if (closed || (draining && pending.Count == 0)) return;
+                    }
                 }
             }
             finally

@@ -36,9 +36,9 @@ namespace MyVerseXRSDK
                 {
                     var secure = new SslStream(stream, false);
                     stream = secure;
-                    // 默认链/主机名校验保留；LAN不依赖在线吊销查询，禁止接受任意证书的回调。
+                    // 默认链/主机名校验保留；使用 SslProtocols.None 交由系统协商最高可用安全协议（兼容 TLS 1.2 / TLS 1.3）。
                     await secure.AuthenticateAsClientAsync(endpoint.DnsSafeHost, new X509CertificateCollection(),
-                        SslProtocols.Tls12, false).ConfigureAwait(false);
+                        SslProtocols.None, false).ConfigureAwait(false);
                 }
                 cancellation.ThrowIfCancellationRequested();
                 string key = CreateKey();

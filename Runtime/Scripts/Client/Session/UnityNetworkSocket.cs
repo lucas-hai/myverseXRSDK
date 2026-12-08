@@ -80,20 +80,33 @@ namespace MyVerseXRSDK
             if (!disposed) Closed?.Invoke(result.Message);
         }
 
-        private void StopIo()
+        private void StopIo(bool gracefulFlush = false)
         {
             lock (gate)
             {
                 if (ioStopped) return;
                 ioStopped = true;
+                bool wasConnected = connected;
                 connected = false;
-                outgoing.Dispose();
-                // Connecting也必须取消/中止；不能等待打开后再尝试发送Close帧。
-                lifetime?.Cancel();
-                tcp?.Dispose();
-                socket?.Abort();
-                socket?.Dispose();
+                if (gracefulFlush && wasConnected && outgoing.BeginDrain())
+                {
+                    // 允许后台发送线程在 250ms 预算内排空已入队的最后通知（如离线状态上报），不阻塞主线程。
+                    try { lifetime?.CancelAfter(250); }
+                    catch (ObjectDisposedException) { }
+                    return;
+                }
+                ForceAbortLocked();
             }
+        }
+
+        private void ForceAbortLocked()
+        {
+            outgoing.Dispose();
+            // Connecting也必须取消/中止；不能等待打开后再尝试发送Close帧。
+            try { lifetime?.Cancel(); } catch (ObjectDisposedException) { }
+            try { tcp?.Dispose(); } catch { }
+            try { socket?.Abort(); } catch { }
+            try { socket?.Dispose(); } catch { }
         }
 
         private void Fail(SdkResult result)
@@ -110,7 +123,7 @@ namespace MyVerseXRSDK
                 disposed = true;
             }
             inbox.Dispose();
-            StopIo();
+            StopIo(gracefulFlush: true);
             Opened = null; Received = null; Closed = null;
         }
     }

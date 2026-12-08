@@ -63,10 +63,10 @@ namespace MyVerseXRSDK.Editor
             RefreshCachedRefs();
         }
 
-        // 缓存资产引用 + 触发旧版数据迁移（幂等）。设置资产不存在则创建（面板本职就是写它）
+        // 缓存资产引用 + 触发旧版数据迁移（幂等）；仅读取现有设置资产，直到用户真正切环境或验证成功再落盘创建
         private void RefreshCachedRefs()
         {
-            m_Settings = SdkAuthStore.GetOrCreateSettings();
+            m_Settings = SdkAuthStore.FindSettings();
             m_DataList = RegionDataMigration.FindDataList();
             RegionDataMigration.MigrateIfNeeded(m_DataList);
             m_SealStateDirty = true;
@@ -86,9 +86,8 @@ namespace MyVerseXRSDK.Editor
 
         private void OnGUI()
         {
-            if (m_Settings == null) RefreshCachedRefs();   // 资产被删后自愈
             var settings = m_Settings;
-            var env = settings.activeEnvironment;
+            var env = settings != null ? settings.activeEnvironment : SdkEnvironment.Production;
 
             EditorGUILayout.Space(4f);
 
@@ -106,6 +105,7 @@ namespace MyVerseXRSDK.Editor
                 {
                     return;
                 }
+                settings = m_Settings = SdkAuthStore.GetOrCreateSettings();
                 env = k_EnvOrder[newIndex];
                 Undo.RecordObject(settings, "切换 SDK 环境");
                 settings.activeEnvironment = env;
@@ -118,7 +118,7 @@ namespace MyVerseXRSDK.Editor
             }
             // 持续对账：设置资产可能被直接在 Inspector 改了 activeEnvironment（不经本面板），
             // 地块资产标记会漂移——窗口开着就拉齐（字段比较廉价，仅不一致时写盘）
-            else if (m_DataList != null && m_DataList.activeEnvironment != env)
+            else if (settings != null && m_DataList != null && m_DataList.activeEnvironment != env)
             {
                 RegionDataMigration.SyncActiveEnvironment(m_DataList, env);
                 AssetDatabase.SaveAssets();
@@ -126,9 +126,9 @@ namespace MyVerseXRSDK.Editor
             }
 
             // ------ 地址（内置只读；override 仅在配置了时提示）------
-            var url = settings.GetServerUrl(env);
+            var url = ResolveServerUrl(settings, env);
             EditorGUILayout.LabelField("服务地址", env == SdkEnvironment.Offline ? "无（离线模式）" : url);
-            if (env != SdkEnvironment.Offline && !string.IsNullOrWhiteSpace(settings.serverUrlOverride))
+            if (settings != null && env != SdkEnvironment.Offline && !string.IsNullOrWhiteSpace(settings.serverUrlOverride))
                 EditorGUILayout.HelpBox($"地址已被设置资产的 serverUrlOverride 覆盖：{url}", MessageType.Warning);
 
             EditorGUILayout.Space(4f);
@@ -142,7 +142,7 @@ namespace MyVerseXRSDK.Editor
             }
 
             // ------ 当前环境凭据 + 验证 ------
-            var cred = settings.GetCredential(env);
+            var cred = settings != null ? settings.GetCredential(env) : null;
             EditorGUILayout.LabelField($"凭据（{SdkAuthStore.EnvDisplayName(env)}独立保存）", EditorStyles.boldLabel);
             m_AppId = EditorGUILayout.TextField("AppId", m_AppId);
             m_AccessToken = EditorGUILayout.PasswordField("AccessToken", m_AccessToken);
@@ -168,7 +168,7 @@ namespace MyVerseXRSDK.Editor
         {
             m_Verifying = true;
             m_ErrorMessage = null;
-            var serverUrl = settings.GetServerUrl(env);
+            var serverUrl = ResolveServerUrl(settings, env);
             var appId = m_AppId?.Trim();
             var accessToken = m_AccessToken?.Trim();
 
@@ -176,8 +176,9 @@ namespace MyVerseXRSDK.Editor
             {
                 if (ok)
                 {
-                    // 重新查找而非闭包捕获：回调期间资产可能被删除重建
+                    // 验证通过才持久化设置资产，避免浏览面板即污染干净工程
                     var target = SdkAuthStore.GetOrCreateSettings();
+                    if (this != null) m_Settings = target;
                     var cred = target.GetCredential(env);
                     if (cred != null)
                     {
@@ -268,12 +269,21 @@ namespace MyVerseXRSDK.Editor
         }
 
         // 输入缓冲是否有未落盘（未验证）的凭据改动——切环境前的丢失保护判据
+        private static string ResolveServerUrl(MVXRSDKSettingsAsset settings, SdkEnvironment env)
+        {
+            if (settings != null) return settings.GetServerUrl(env);
+            if (env == SdkEnvironment.Offline) return null;
+            return env == SdkEnvironment.Production ? MVXRSDKSettingsAsset.ProductionUrl : MVXRSDKSettingsAsset.TestUrl;
+        }
+
         private bool HasUnsavedCredentialInput(MVXRSDKSettingsAsset settings, SdkEnvironment env)
         {
-            var cred = settings.GetCredential(env);
-            if (cred == null) return false;   // Offline 无凭据输入
-            return !string.Equals(m_AppId ?? "", cred.appId ?? "") ||
-                   !string.Equals(m_AccessToken ?? "", cred.accessToken ?? "");
+            if (env == SdkEnvironment.Offline) return false;
+            var cred = settings != null ? settings.GetCredential(env) : null;
+            string savedAppId = cred != null ? cred.appId ?? "" : "";
+            string savedToken = cred != null ? cred.accessToken ?? "" : "";
+            return !string.Equals(m_AppId ?? "", savedAppId) ||
+                   !string.Equals(m_AccessToken ?? "", savedToken);
         }
 
         // 快照一致性：数量相同且逐项同一引用（编辑器保存/删除都会替换或增删元素，引用比对足够灵敏）

@@ -2,7 +2,7 @@
 
 > 命名空间：`MyVerseXRSDK`。本主版本不兼容 3.x C# API；后端 Protobuf、区域轴向和账务字段语义保持不变。版本号见 `package.json`，发布状态见 CHANGELOG。
 
-**如果你还没有看到过设备入房，先照着[第一次接入](getting-started.md)跑通 01。** 本文适合已经能打开示例、准备把某项功能接进自己场景的读者。可以跳着看：[空间与节点](#space-rig) · [准入、扣费、录制](#business-commands) · [直接推流或中控推流](#streaming-routes) · [按现象排错](#troubleshooting)。需要准确签名、单位或默认值时再查 [API 参考](api-reference.md)。
+**如果你还没有看到过设备入房，先照着[第一次接入](getting-started.md)跑通 01。** 本文适合已经能打开示例、准备把某项功能接进自己场景的读者。可以跳着看：[空间与节点](#space-rig) · [准入、扣费、录制](#business-commands) · [直接推流或中控推流](#streaming-routes) · [触觉马甲](#vest-haptics) · [按现象排错](#troubleshooting)。需要准确签名、单位或默认值时再查 [API 参考](api-reference.md)。
 
 ## 1. 架构与能力
 
@@ -16,6 +16,7 @@ MVXRSDK.Create(SdkOptions) → SdkClient
   ├─ Director      仲裁请求与候选相机
   ├─ Streaming     独立画面源、游戏音、WHIP/WebRTC
   ├─ Recording     远端限时录制命令
+  ├─ Vest          触觉马甲自动配对、VestHapticClip资产与人体空间震动
   └─ Diagnostics   当前实例的结构化错误
 ```
 
@@ -35,7 +36,7 @@ MVXRSDK.Create(SdkOptions) → SdkClient
 
 可将完整包目录放到工程 `Packages/` 下，或通过 Package Manager 的本地 `package.json` 导入。使用 Git 分发（`https://github.com/lucas-hai/myverseXRSDK.git`）时：填 `#main` 可在 Package Manager 中点 **Update** 跟进 4.x 最新版，填 `#release/3.x` 可留在 3.x 跟进热修（不升 4.x），封版项目则锁定**实际已发布**的 `#vX.Y.Z` tag（本地版本变更不代表远端已发布）。不要同时保留旧 SDK DLL 或拷贝到 Assets 的旧脚本。
 
-开发包直接打开 `Samples/EditorDemos/Scenes/`，不在同一工程重复导入；否则会出现同名示例程序集。发布脚本在临时分发副本中转换为 `Samples~/EditorDemos`，分发包通过 Package Manager 的 **Editor Integration Demos** 导入。七个场景分别展示连接、空间/设备、业务命令、直接WHIP、中控推流和跨场景；操作步骤见示例目录的README。旧联合Demo及其专用程序集已删除；升级时自行处理旧示例副本，避免其旧API调用参与编译。
+开发包直接打开 `Samples/EditorDemos/Scenes/`，不在同一工程重复导入；否则会出现同名示例程序集。发布脚本在临时分发副本中转换为 `Samples~/EditorDemos`，分发包通过 Package Manager 的 **Editor Integration Demos** 导入。八个场景分别展示连接、空间/设备、业务命令、直接WHIP、中控推流、跨场景与触觉马甲；操作步骤见示例目录的README。旧联合Demo及其专用程序集已删除；升级时自行处理旧示例副本，避免其旧API调用参与编译。
 
 SDK 不直接引用 PICO 程序集；设备身份获取、XR Plug-in Management 和 Android 权限由宿主负责。目标仍为 PICO 4/4U；其他设备须自行验证。
 
@@ -319,6 +320,39 @@ client.Director.Request(new DirectorRequest
 - 强制 H.264 默认开启；不支持时明确失败。码率下限不能高于上限；配置不能保证设备一定达到目标码率或帧率。
 - Vulkan 历史问题发生在读取 XR eye buffer/FDM 的采集层。本链使用独立普通 RT，不新增主相机、eye buffer 或屏幕抓帧路径。PICO/Vulkan 的最终结论必须来自真机回归。
 
+<a id="vest-haptics"></a>
+
+## 7.5 触觉马甲（Vest）
+
+`SdkOptions.EnableVest` 默认 `false`：未开启马甲的普通项目不会后台轮询中控马甲接口，也不会弹出 Android 蓝牙权限框。需要接入马甲时在创建客户端前设 `EnableVest = true`（或在运行期通过 `client.Vest.SetEnabled(bool)` 动态开关）。
+
+SDK 将底层固件点阵、蓝牙 70ms 队列节流与中控配对状态码全部收归内部托管，对外统一以**人体躯干空间（`VestRegion`）**、**秒（`float`）**、**归一化强度（`0~1` / `VestStrength`）**及**可试听触觉资产（`VestHapticClip`）**表达：
+
+```csharp
+var client = MVXRSDK.Create(new SdkOptions
+{
+    DeviceId = deviceId,
+    EnableVest = true,
+    Session = new SessionOptions { Mode = SessionConnectionMode.Directory }
+});
+client.Vest.Changed += snapshot => Debug.Log($"马甲连接状态：{snapshot.State}（已就绪={snapshot.IsConnected}）");
+client.Start();
+
+// 1. 战斗定向受击：传“穿戴者 Transform”和“伤害来源世界坐标”，自动解算受击身体一侧（杜绝向量减反）
+client.Vest.PlayHit(playerTransform, attacker.position, VestStrength.Medium);
+
+// 2. 触觉资产播放：像 AudioClip 一样引用策划在 Inspector 中调好并试听过的 VestHapticClip 资产，代码零魔数
+client.Vest.Play(bossRoarClip);
+client.Vest.PlayHit(playerTransform, boss.position, heavySlashClip); // 用资产节奏、按实际受击方位播放
+
+// 3. 动态连续冲量：对齐 Unity XR SendHapticImpulse（0~1 强度 + 秒）
+client.Vest.SendImpulse(VestRegion.LeftChest, amplitude: 0.6f, durationSeconds: 0.2f);
+```
+
+- **触觉资产制作与一键试听**：在 Project 右键 **Create → MyVerse XR SDK → Vest Haptic Clip** 创建资产，Inspector 支持按“震动段 / 静默停顿段”可视化编辑时间轴、一键套用体感模板（标准受击、重击冲击、左胸心跳、爆炸余波），点击 **▶ 本机马甲试听** 即可直连 Windows 本机 TrueGear Player 实时试震感，无需打包 APK 或进入 Play 模式。
+- **全托管配对与静默降级**：随包 `Runtime/Plugins/Android/truegear_sdk.aar` 已内置 BLE 权限声明，无需宿主手改 `AndroidManifest.xml`。真机自动完成中控绑定查询、权限申请、蓝牙连接、中途断电重连与退出解绑；玩家未穿戴马甲时调用 `PlayHit / Play / SendImpulse` 安全返回 `NotConnected`，不抛异常、不刷屏报错。
+- **旧独立马甲包迁移注意**：原先手动导入过 `VestCentralControl.unitypackage` / `TruegearSdk` 的工程，升级后**必须删除**宿主 `Assets/` 下重复的 `truegear_sdk.aar` 及旧 `HapticConnect` / `TruegearAndroidConnector` 脚本，否则 Android 构建会报 `Duplicate class com.truegear.sdk.*` 或出现双轮询抢占蓝牙连接。
+
 ## 8. Editor 工具与迁移
 
 [Editor 工具指南](editor-tools-guide.md) 描述平台验证、规格和地块编辑入口。正式/测试/离线环境、资产字段与封签规范保留。
@@ -357,10 +391,13 @@ client.Director.Request(new DirectorRequest
 | 远端有画面但没声音 | 画面源与游戏音是两条输入。确认示例启用了音频菜单、使用有效 `AudioListener` 或主动 PCM；游戏音不是麦克风 | 在接收端听测试音，再换成真实游戏音。别只凭输入 API 成功就判断收端有声。 |
 | 请求超时，不确定是否扣费或录制 | 查看 `OperationResult.RemoteOutcomeUnknown` 以及 `RequestId`、目标和时间 | 若远端结果未知，先向对应服务核实；不要自动重发，`Cancel()` 也不是退款或撤销录制。 |
 | 换场景后 `Create` 提示已有客户端 | 看上一实例是不是仍在运行或 `Stopping` | 要保留会话就只重绑 Rig；确实要重建则等待旧实例关闭完成。不要在主线程循环等待。 |
+| 马甲一直停在 `WaitingForAssignment` 或 `Scanning` | `WaitingForAssignment` 表示中控后台未给当前 `DeviceId` 绑定马甲；`Scanning` 表示未搜到目标马甲蓝牙信号 | 核对中控后台是否已绑定目标马甲名称、马甲电源已开且未被其他手机/PC 蓝牙占用；若状态为 `Unavailable`，检查头显系统蓝牙开关与权限授权。 |
+| 调 `PlayHit` / `Play` / `SendImpulse` 返回 `Unavailable` 或 `NotConnected` | `Unavailable` 为未开启 `EnableVest = true` 且未调 `Vest.SetEnabled(true)`；`NotConnected` 为当前无已连通马甲 | 受击埋点在未穿戴马甲的玩家上收到 `NotConnected` 属正常静默降级；开发机联调请先在 **马甲调试面板** 连接本机 TrueGear Player。 |
+| Windows Editor 本机马甲试听连不上 | 确认 Windows 端 TrueGear Player 已启动并已配对马甲 | 打开 **MyVerse → XRSDK → 马甲调试面板** 点“连接 Player”确认本机通道连通，保持连接进 Play 即可自动预览运行态 `client.Vest` 输出。 |
 
 ## 10. 验证范围
 
-随包提供的是七个接入示例，不含宿主的历史全量测试。工程仓的分发工具在独立工程实际安装包、导入示例，并用 `tools/release/EditorDemoSceneTests.cs` 检查场景行为。接入方无需寻找旧 `Assets/Tests/` 目录。Editor 中看到正确的状态或预览，不等于硬件编码、接收端或现场坐标已通过验收。
+随包提供的是八个接入示例，不含宿主的历史全量测试。工程仓的分发工具在独立工程实际安装包、导入示例，并用 `tools/release/EditorDemoSceneTests.cs` 检查场景行为。接入方无需寻找旧 `Assets/Tests/` 目录。Editor 中看到正确的状态或预览，不等于硬件编码、接收端或现场坐标已通过验收。
 
 实例日志通过创建配置`SdkOptions.Logging.Sink`注入，包含状态变化、告警和捕获异常；支持等级过滤、独立Unity输出开关、有界主线程延后派发及关闭排空。日志开关不改变业务错误结果或事件。`Diagnostics.DroppedLogCount`可观察sink积压丢弃；sink自身异常/递归与超限提示走Unity兜底。该出口不接管Editor、宿主或引擎原生日志，详细默认值与脱敏边界见API参考。
 

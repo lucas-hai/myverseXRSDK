@@ -109,64 +109,103 @@ namespace MyVerseXRSDK
             return sb.ToString();
         }
 
-        /// <summary>在第一个 m=video 行之后插入 b=AS:{kbps}（视频带宽上限）。重复调用幂等。kbps&lt;=0 跳过不动 SDP。</summary>
+        /// <summary>
+        /// 在第一个 m=video 段内设置 b=AS:{kbps}（视频带宽上限），严格遵循 RFC 4566 §5 行序（置于 i=/c= 之后、k=/a= 之前），
+        /// 且不触碰会话头或 m=audio 段的带宽行。重复调用幂等；kbps&lt;=0 跳过不动 SDP。
+        /// </summary>
         public static string SetBandwidth(string sdp, int kbps)
         {
-            if (string.IsNullOrEmpty(sdp)) return sdp;
-            if (kbps <= 0) return sdp;  // 关闭带宽限制：不插入 b=AS 行，让 BWE 自适应
-
-            // 已有 b=AS:N 则替换；否则在第一个 m=video 之后插入
-            var existing = new Regex(@"^b=AS:\d+", RegexOptions.Multiline);
-            if (existing.IsMatch(sdp))
-            {
-                return existing.Replace(sdp, $"b=AS:{kbps}", 1);
-            }
+            if (string.IsNullOrEmpty(sdp) || kbps <= 0) return sdp;
 
             var lines = SplitSdpLines(sdp);
-            var sb = new StringBuilder();
-            bool inserted = false;
+            var sb = new StringBuilder(sdp.Length + 32);
+            bool inFirstVideo = false;
+            bool videoHandled = false;
+            bool pendingInsert = false;
+
             foreach (var line in lines)
             {
-                sb.Append(line);
-                sb.Append("\r\n");
-                if (!inserted && line.StartsWith("m=video"))
+                if (line.StartsWith("m="))
                 {
-                    sb.Append($"b=AS:{kbps}\r\n");
-                    inserted = true;
+                    if (pendingInsert)
+                    {
+                        sb.Append($"b=AS:{kbps}\r\n");
+                        pendingInsert = false;
+                    }
+                    inFirstVideo = !videoHandled && (line == "m=video" || line.StartsWith("m=video "));
+                    if (inFirstVideo)
+                    {
+                        videoHandled = true;
+                        pendingInsert = true;
+                    }
+                    sb.Append(line).Append("\r\n");
+                    continue;
                 }
+
+                if (inFirstVideo)
+                {
+                    if (Regex.IsMatch(line, @"^b=AS:\d+"))
+                    {
+                        continue;
+                    }
+                    if (pendingInsert && !line.StartsWith("i=") && !line.StartsWith("c="))
+                    {
+                        sb.Append($"b=AS:{kbps}\r\n");
+                        pendingInsert = false;
+                    }
+                }
+
+                sb.Append(line).Append("\r\n");
+            }
+
+            if (pendingInsert)
+            {
+                sb.Append($"b=AS:{kbps}\r\n");
             }
             return sb.ToString();
         }
 
         /// <summary>
-        /// 校验 ForceH264Only 之后的 SDP 仍是有效的：
-        /// 1) 存在 m=video 行；
-        /// 2) m=video payload 列表非空（munge 后至少留下一个 codec payload）；
-        /// 3) 至少存在一条 a=rtpmap:&lt;PT&gt; 指向 m=video 上声明的 payload。
-        /// 任一条件不满足 → 返回 false。
-        /// 用途：ForceH264Only 若把所有 payload 删空（比如 com.unity.webrtc 偏门构建只输出 VP8 + RTX，
-        /// 但 ContainsH264 的预检由于 a=rtpmap 含 "H264" 字串误判通过），后续 SetLocalDescription
-        /// 必报错。提前在客户端拦截，给出明确的 CodecNegotiationFailed 错误码。
+        /// 校验 SDP 的 m=video 段是否包含至少一个真实视频编码 payload（排除 rtx / red / ulpfec 辅助重传纠错轨）：
+        /// 1) 存在 m=video 行且 payload 列表非空；
+        /// 2) m=video 段内至少有一条非 rtx/red/ulpfec 的 a=rtpmap:&lt;PT&gt; 与 m=video 声明的 payload 匹配。
         /// </summary>
         public static bool ValidateVideoPayload(string sdp)
         {
             if (string.IsNullOrEmpty(sdp)) return false;
 
-            // m=video <port> <proto> <payloads...>，payloads 必须非空
-            var mLine = Regex.Match(sdp, @"^m=video\s+\d+\s+\S+(.*)$", RegexOptions.Multiline);
-            if (!mLine.Success) return false;
-            var payloadStr = mLine.Groups[1].Value.Trim();
-            if (string.IsNullOrEmpty(payloadStr)) return false;
+            var lines = SplitSdpLines(sdp);
+            string currentMedia = null;
+            HashSet<string> videoPayloads = null;
 
-            var payloads = payloadStr.Split(new[] { ' ', '\t' }, System.StringSplitOptions.RemoveEmptyEntries);
-            if (payloads.Length == 0) return false;
-
-            // 至少有一条 a=rtpmap:<pt> 对应 m=video 声明的 payload
-            var payloadSet = new HashSet<string>(payloads);
-            var rtpmapRe = new Regex(@"^a=rtpmap:(\d+)\s+", RegexOptions.Multiline);
-            foreach (Match rm in rtpmapRe.Matches(sdp))
+            foreach (var line in lines)
             {
-                if (payloadSet.Contains(rm.Groups[1].Value)) return true;
+                if (line.StartsWith("m="))
+                {
+                    var parts = line.Split(new[] { ' ', '\t' }, System.StringSplitOptions.RemoveEmptyEntries);
+                    currentMedia = parts.Length > 0 && parts[0].Length > 2 ? parts[0].Substring(2) : null;
+                    if (currentMedia == "video")
+                    {
+                        videoPayloads = new HashSet<string>();
+                        for (int i = 3; i < parts.Length; i++) videoPayloads.Add(parts[i]);
+                        if (videoPayloads.Count == 0) return false;
+                    }
+                    continue;
+                }
+
+                if (currentMedia == "video" && videoPayloads != null)
+                {
+                    var match = Regex.Match(line, @"^a=rtpmap:(\d+)\s+([A-Za-z0-9._+-]+)/");
+                    if (!match.Success || !videoPayloads.Contains(match.Groups[1].Value)) continue;
+                    string codec = match.Groups[2].Value;
+                    if (string.Equals(codec, "rtx", System.StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(codec, "red", System.StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(codec, "ulpfec", System.StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
+                    return true;
+                }
             }
             return false;
         }

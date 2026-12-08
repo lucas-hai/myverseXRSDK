@@ -6,6 +6,20 @@
 
 ---
 
+## [4.1.0] - 2026-12-07
+
+- 新增人体空间触觉马甲域服务 `SdkClient.Vest`（`VestService`）、配置开关 `SdkOptions.EnableVest`（默认关闭，不弹蓝牙权限、不轮询中控）以及可复用触觉资产 `VestHapticClip`（`Create → MyVerse XR SDK → Vest Haptic Clip`）：
+  - 对外屏蔽底层硬件马达编号、协议状态码与发送节流参数，仅暴露空间定向受击 `PlayHit`、触觉资产播放 `Play(VestHapticClip)`、归一化部位冲量 `SendImpulse`（`0~1` 强度 + 秒单位）与动态开关 `SetEnabled`；
+  - 后台全自动托管中控 `/v1/open/api/vest` 配对轮询、Android 多权限申请与弹窗返回自愈、MTU 协商与 GATT 回压分包桥接（内置 `MyVerseBleBridge` 与 ProGuard 保活规则于 `Runtime/Plugins/Android/truegear_sdk.aar`，移除对外部 `Gson` / `ActivityCompat` 的隐式类依赖）、中途掉线重连、80ms 真实时间硬件写节流、即时受击穿透静默停顿及退出解绑；
+  - 新增 `VestHapticClip` 可视化一键试听 Inspector 与 **MyVerse → XRSDK → 马甲调试面板**（`VestDebugWindow`），直连 Windows 本机 TrueGear Player 支持编辑态资产试听与 Play 模式运行态自动预览。
+- `Samples/EditorDemos` 新增第八个独立接入示例场景 `08_Vest`（`VestExample`）与示例资产 `Config/EditorDemoVestClip.asset`，同步接入场景构建器、发布脱敏工具与自动化场景冒烟测试。
+- 全模块稳定性与发布门禁加固：
+  - 修复推流活跃或延迟关闭期宿主 `OnDestroy` 导致的 `MVXRSDK.Create` 单例槽位锁死，并在 `SubsystemRegistration` 增加失效实例兜底回收；
+  - `MediaAudioFeeder` 监听音频设备变更自动恢复驱动并防虚拟化静音，`GameAudioBuffer` 支持 1–8 声道环绕声下混，`SdpMunger.SetBandwidth` 遵循 RFC 4566 行序且 `ValidateVideoPayload` 排除 `rtx`/`red`/`ulpfec` 伪视频轨，`RenderTextureStreamSource` 改为相位累加帧节拍消除 72Hz/90Hz 混叠掉帧，同 URL 开流续期支持热切导演自动相机；
+  - `Directory` 模式目录发现失败支持周期重试自愈，`UnityNetworkSocket` 关闭前非阻塞排空离线状态帧，`AdmissionService` 同代次重连保留准入请求，`WebSocketUpgrade` 兼容 TLS 1.2/1.3；
+  - `RegionDataSeal` 归一化 `-0.0f` 符号位并补齐地块编辑器/出包几何与重复 ID 校验，批处理模式启动同步执行旧版地块迁移；`NetworkAnimation` 避免篡改共享动画资产，虚影显示与行走切换增加迟滞带与 5Hz 去抖；
+  - `prepare-package.py` 将全部 EditMode 边界单测纳入发版门禁，`publish-package.ps1` 精确匹配目标版本变更日志，`check-staged-demo.py` 扩展校验全部 8 个暂存示例场景；移除未使用的 `SharpZipLib`/`zlib.net` 依赖与历史遗留空目录。
+
 ## [4.0.0-preview.7] - 2026-12-07
 
 - 修复同房间 WebSocket 重连代次与推流保护：`NativeSessionConnection` 在重连握手与重登期间保持 `SessionState.Reconnecting`，`SessionService.ResumeOrBeginSession` 在重连回同一 `RoomId` 时复用当前 `SessionEpoch` 并保留 `DeviceStore` 远端设备缓存，不再因 `Epoch` 递增而误停正在进行的独立 WHIP 推流。

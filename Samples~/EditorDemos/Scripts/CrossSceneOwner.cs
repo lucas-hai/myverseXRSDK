@@ -23,7 +23,11 @@ namespace MyVerseXRSDK.EditorDemos
             if (mode != LoadSceneMode.Single) return;
             foreach (var root in scene.GetRootGameObjects())
                 if (root.GetComponentInChildren<CrossSceneExample>(true) != null) return;
-            Shutdown();
+            // 切出跨场景示例对（05/06）进入其他独立场景时，在对方 Start 执行前同步释放单例槽位
+            var closing = Client;
+            Client = null;
+            closing?.Dispose();
+            if (this != null) Destroy(gameObject);
         }
         /// <summary>异步关闭；释放完成前保留唯一所有者，不允许新建客户端。</summary>
         public void Shutdown()

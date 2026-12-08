@@ -100,8 +100,12 @@ namespace MyVerseXRSDK
             return sb.ToString();
         }
 
-        // float 规范化：IEEE754 位模式 hex（GetBytes+ToInt32 同机自洽、跨端序得到相同数值），
-        // 完全绕开十进制格式化的跨运行时差异
-        private static string F(float v) => BitConverter.ToInt32(BitConverter.GetBytes(v), 0).ToString("x8");
+        // float 规范化：先将 -0.0f 归一化为 +0.0f（00000000），再取 IEEE754 位模式 hex，
+        // 避免欧拉角/序列化常见的负零符号位（80000000 vs 00000000）引发编辑器封签与运行时验签错配
+        private static string F(float v)
+        {
+            if (v == 0f) v = 0f;
+            return BitConverter.ToInt32(BitConverter.GetBytes(v), 0).ToString("x8");
+        }
     }
 }

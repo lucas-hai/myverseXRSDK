@@ -11,6 +11,8 @@ namespace MyVerseXRSDK
         private Action tick;
         private Action destroyed;
         private bool closing;
+        private bool inOnDestroy;
+        internal bool IsDestroying { get; private set; }
         internal SdkLogger Log { get; private set; }
         internal Action LateTick { private get; set; }
 
@@ -31,7 +33,7 @@ namespace MyVerseXRSDK
         }
 
         internal Coroutine Run(IEnumerator routine) => StartCoroutine(routine);
-        internal void Cancel(Coroutine routine) { if (routine != null) StopCoroutine(routine); }
+        internal void Cancel(Coroutine routine) { if (routine != null && !IsDestroying && this != null) StopCoroutine(routine); }
 
         private void Update()
         {
@@ -55,19 +57,28 @@ namespace MyVerseXRSDK
         {
             if (closing) return;
             closing = true;
-            enabled = false;
+            IsDestroying = true;
             tick = null;
             LateTick = null;
             destroyed = null;
-            StopAllCoroutines();
+            if (!inOnDestroy && this != null)
+            {
+                enabled = false;
+                StopAllCoroutines();
+            }
             DrainCallbacks();
             pending.Clear();
-            if (Application.isPlaying) Destroy(gameObject);
-            else DestroyImmediate(gameObject);
+            if (!inOnDestroy && this != null && gameObject != null)
+            {
+                if (Application.isPlaying) Destroy(gameObject);
+                else DestroyImmediate(gameObject);
+            }
         }
 
         private void OnDestroy()
         {
+            inOnDestroy = true;
+            IsDestroying = true;
             if (closing) return;
             var callback = destroyed;
             destroyed = null;

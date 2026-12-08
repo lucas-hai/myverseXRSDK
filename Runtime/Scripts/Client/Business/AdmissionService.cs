@@ -8,6 +8,7 @@ namespace MyVerseXRSDK
     {
         private readonly SdkRuntimeContext context;
         private readonly SessionService session;
+        private long requestEpoch;
         private bool disposed;
         public GameStartRequest? LastRequest { get; private set; }
         public event Action<GameStartRequest> StartRequested;
@@ -24,6 +25,7 @@ namespace MyVerseXRSDK
         {
             if (disposed || !context.IsRunning || !session.Current.IsJoined || request.DeviceId != context.Options.DeviceId) return;
             LastRequest = request;
+            requestEpoch = session.Current.Epoch;
             var callbacks = StartRequested;
             if (callbacks == null) return;
             foreach (Action<GameStartRequest> callback in callbacks.GetInvocationList())
@@ -33,7 +35,16 @@ namespace MyVerseXRSDK
             }
         }
 
-        private void OnSession(SessionSnapshot _) => LastRequest = null;
+        private void OnSession(SessionSnapshot snapshot)
+        {
+            // 同房间闪断重连期间复用相同 Epoch，保留本局准入请求；仅在退房、停用或切换新房间代次时清空
+            if (snapshot.State == SessionState.Ended || snapshot.State == SessionState.Disabled ||
+                snapshot.Epoch == 0 || (requestEpoch != 0 && snapshot.Epoch != requestEpoch))
+            {
+                LastRequest = null;
+                requestEpoch = 0;
+            }
+        }
 
         public void Dispose()
         {
@@ -42,6 +53,7 @@ namespace MyVerseXRSDK
             session.AdmissionReceived -= OnRequest;
             session.SessionChanged -= OnSession;
             LastRequest = null;
+            requestEpoch = 0;
             StartRequested = null;
         }
     }

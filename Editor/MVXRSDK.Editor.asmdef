@@ -2,7 +2,8 @@
     "name": "MVXRSDK.Editor",
     "rootNamespace": "MyVerseXRSDK.Editor",
     "references": [
-        "MVXRSDK.Runtime"
+        "MVXRSDK.Runtime",
+        "MVXRSDK.Contracts"
     ],
     "includePlatforms": [
         "Editor"

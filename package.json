@@ -1,8 +1,8 @@
 {
   "name": "com.myverse.xrsdk",
-  "version": "4.0.0-preview.7",
+  "version": "4.1.0",
   "displayName": "MyVerse XR SDK",
-  "description": "MyVerse 多人 XR 协作 SDK：房间同步、空间对齐、WebRTC 推流、导播切换",
+  "description": "MyVerse 多人 XR 协作 SDK：房间同步、空间对齐、WebRTC 推流、导播切换、触觉马甲",
   "unity": "2022.3",
   "license": "Proprietary",
   "author": {
@@ -14,7 +14,8 @@
     "pico",
     "webrtc",
     "multiplayer",
-    "streaming"
+    "streaming",
+    "haptics"
   ],
   "dependencies": {
     "com.unity.webrtc": "3.0.0-pre.8",
@@ -24,7 +25,7 @@
   "samples": [
     {
       "displayName": "Editor Integration Demos",
-      "description": "纯Editor分场景接入：Inspector配置、组件菜单操作；连接、空间与设备、业务、直推/中控推流和跨场景，不依赖PICO或XR输入",
+      "description": "纯Editor分场景接入：Inspector配置、组件菜单操作；连接、空间与设备、业务、直推/中控推流、跨场景与触觉马甲，不依赖PICO或XR输入",
       "path": "Samples~/EditorDemos"
     }
   ]

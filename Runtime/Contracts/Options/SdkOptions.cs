@@ -14,6 +14,9 @@ namespace MyVerseXRSDK
         /// <summary>显式启用本机推流，默认关闭；创建后不能通过媒体参数或Rig隐式开启。</summary>
         public bool EnableStreaming { get; set; }
         public MediaOptions Media { get; set; } = new MediaOptions();
+        /// <summary>显式在客户端启动时激活触觉马甲自动配对，默认关闭；未开启时不申请蓝牙权限、不轮询中控马甲接口。</summary>
+        public bool EnableVest { get; set; }
+        internal VestOptions Vest { get; set; } = new VestOptions();
         public SdkLogOptions Logging { get; set; } = new SdkLogOptions();
         /// <summary>会话终态失败时在已绑定Head前显示默认提示；自定义业务UI可关闭此项。</summary>
         public bool ShowNetworkFailureHud { get; set; } = true;
@@ -31,11 +34,14 @@ namespace MyVerseXRSDK
                 (spatial.ShowObstacles || spatial.ShowFloor || devices.ReportingEnabled || devices.AvatarsEnabled))
                 throw new ArgumentException("非XR应用模式不能启用空间代理或本机位姿上报");
             if (Media == null) throw new ArgumentException("媒体配置不能为空");
+            if (Vest == null) throw new ArgumentException("马甲配置不能为空", nameof(Vest));
             if (Logging == null) throw new ArgumentException("日志配置不能为空");
             return new SdkOptions
             {
                 DeviceId = DeviceId, Session = Session.Capture(), Spatial = spatial, Devices = devices,
-                EnableStreaming = EnableStreaming, Media = Media.Capture(), Logging = Logging.Capture(), ShowNetworkFailureHud = ShowNetworkFailureHud
+                EnableStreaming = EnableStreaming, Media = Media.Capture(),
+                EnableVest = EnableVest, Vest = Vest.Capture(),
+                Logging = Logging.Capture(), ShowNetworkFailureHud = ShowNetworkFailureHud
             };
         }
     }

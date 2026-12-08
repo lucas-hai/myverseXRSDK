@@ -3,6 +3,7 @@ using UnityEngine;
 
 namespace MyVerseXRSDK.Editor
 {
+    using SessionState = UnityEditor.SessionState;
     /// <summary>
     /// 地块数据旧版结构迁移：旧平铺 entries → 测试环境组（既有数据当时从测试环境上传，归测试组符合事实）。
     /// 幂等：entries 空即不再触发。迁移后签名留空——运行时会拒用，需在验证面板"重新封签"或逐条重新保存。

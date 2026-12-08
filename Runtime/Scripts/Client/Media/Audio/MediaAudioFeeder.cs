@@ -8,6 +8,7 @@ namespace MyVerseXRSDK
         private volatile MediaAudioPump pump;
         private AudioSource source;
         private AudioClip clip;
+        private bool subscribedAudioReset;
 
         internal void Initialize(MediaAudioPump audioPump, int sampleRate)
         {
@@ -17,14 +18,40 @@ namespace MyVerseXRSDK
             source.clip = clip;
             source.loop = true;
             source.playOnAwake = false;
-            source.volume = 0;
+            // OnAudioFilterRead 末尾恒清零输出缓冲，扬声器仍完全静音；
+            // 保持满音量与最高优先级可防止 Unity/FMOD 在多音源并发时将此驱动源虚拟化挂起。
+            source.volume = 1f;
+            source.priority = 0;
+            source.spatialBlend = 0f;
+            source.ignoreListenerPause = true;
+            if (!subscribedAudioReset)
+            {
+                AudioSettings.OnAudioConfigurationChanged += OnAudioConfigurationChanged;
+                subscribedAudioReset = true;
+            }
             source.Play();
         }
 
         internal void StopFeeding()
         {
+            UnsubscribeAudioReset();
             pump?.Close();
             if (source != null) source.Stop();
+        }
+
+        private void OnAudioConfigurationChanged(bool deviceWasChanged)
+        {
+            if (pump == null || source == null || clip == null) return;
+            source.clip = clip;
+            source.loop = true;
+            if (!source.isPlaying) source.Play();
+        }
+
+        private void UnsubscribeAudioReset()
+        {
+            if (!subscribedAudioReset) return;
+            AudioSettings.OnAudioConfigurationChanged -= OnAudioConfigurationChanged;
+            subscribedAudioReset = false;
         }
 
         private void OnAudioFilterRead(float[] data, int channels)
@@ -36,6 +63,7 @@ namespace MyVerseXRSDK
 
         private void OnDestroy()
         {
+            UnsubscribeAudioReset();
             pump?.Close();
             pump = null;
             if (source != null) source.clip = null;

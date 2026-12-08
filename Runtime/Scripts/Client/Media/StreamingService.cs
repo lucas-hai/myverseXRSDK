@@ -47,8 +47,10 @@ namespace MyVerseXRSDK
                     if (webrtcUpdate == null && !stopping) webrtcUpdate = context.Host.Run(Unity.WebRTC.WebRTC.Update());
                     return new WebRtcMediaPeer(context.Host, configuration, audio, ownsUpdateLoop: false);
                 }),
-                exchange ?? new UnityWhipExchange(context.Host), configuration, () => Time.realtimeSinceStartupAsDouble, Report, IsEnabled);
+                exchange ?? new UnityWhipExchange(context.Host), configuration, () => Time.realtimeSinceStartupAsDouble, Report, IsEnabled,
+                () => context.Host == null || context.Host.IsDestroying);
             controller.Starting += OnStarting;
+            controller.Renewed += OnRenewed;
             controller.Changed += OnChanged;
             controller.StatisticsUpdated += OnStatistics;
         }
@@ -135,8 +137,19 @@ namespace MyVerseXRSDK
         {
             Notify(Starting);
             if (stopping || controller.State != StreamingState.Starting) return;
+            ConsumeDirectorAutoCamera();
+        }
+
+        private void OnRenewed()
+        {
+            if (stopping) return;
+            ConsumeDirectorAutoCamera();
+        }
+
+        private void ConsumeDirectorAutoCamera()
+        {
             var camera = director.TakeCamera();
-            if (camera == null || sources.Current != null) return;
+            if (camera == null) return;
             var source = new CameraStreamSource(camera);
             if (sources.TrySet(source, true) != SourceSetResult.Accepted) source.Dispose();
         }
@@ -178,7 +191,7 @@ namespace MyVerseXRSDK
             if (IsReleased || !controller.IsReleased || !sources.IsReleased) return;
             if (webrtcUpdate != null) { context.Host.Cancel(webrtcUpdate); webrtcUpdate = null; }
             output.Dispose();
-            controller.Starting -= OnStarting; controller.Changed -= OnChanged; controller.StatisticsUpdated -= OnStatistics;
+            controller.Starting -= OnStarting; controller.Renewed -= OnRenewed; controller.Changed -= OnChanged; controller.StatisticsUpdated -= OnStatistics;
             Starting = null; Changed = null; StatisticsUpdated = null;
             IsReleased = true;
         }

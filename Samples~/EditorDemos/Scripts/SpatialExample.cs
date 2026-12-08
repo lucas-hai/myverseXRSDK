@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using UnityEngine;
 
 namespace MyVerseXRSDK.EditorDemos
@@ -23,7 +24,11 @@ namespace MyVerseXRSDK.EditorDemos
             if (Client == null) ConnectFromInspector();
         }
         [ContextMenu("SDK/连接中控")]
-        private void ConnectFromInspector() => LogResult("启动", StartDemo());
+        private void ConnectFromInspector()
+        {
+            if (!DemoConsole.RequirePlay(this)) return;
+            LogResult("启动", StartDemo());
+        }
 
         /// <summary>按当前配置创建和启动；成功只代表本地运行，入房与空间校准仍等待中控。</summary>
         public SdkResult StartDemo()
@@ -46,7 +51,7 @@ namespace MyVerseXRSDK.EditorDemos
             try { Client = MVXRSDK.Create(options); }
             catch (ArgumentException) { return SdkResult.Fail(SdkErrorCode.InvalidArgument, "检查设备标识与完整中控HTTP(S)地址"); }
             catch (InvalidOperationException) { return SdkResult.Fail(SdkErrorCode.Busy, "其他客户端尚未安全释放"); }
-            var bound = Client.Space.BindRig(new SpatialRigBinding(motionRoot, calibrationRoot, trackingRoot, head));
+            var bound = Client.Space.BindRig(new SpatialRigBinding(motionRoot, calibrationRoot, trackingRoot, head, CollectTrackedNodes()));
             if (!bound.Success) { Client.Dispose(); Client = null; return bound.Result; }
             binding = bound.Handle;
             Client.Space.CalibrationChanged += OnCalibration;
@@ -59,7 +64,12 @@ namespace MyVerseXRSDK.EditorDemos
         private void OnSessionChanged(SessionSnapshot value) => Debug.Log("[空间Demo] 会话状态：" + value.State, this);
         /// <summary>模拟业务整体移动，不移动独立地图，也不改写SDK校准节点。</summary>
         [ContextMenu("空间/业务根平移1m并旋转30度")]
-        public void MoveBusinessRoot() { motionRoot.position += Vector3.right; motionRoot.Rotate(0, 30, 0, Space.World); }
+        public void MoveBusinessRoot()
+        {
+            if (!DemoConsole.RequirePlay(this) || motionRoot == null) return;
+            motionRoot.position += Vector3.right;
+            motionRoot.Rotate(0, 30, 0, Space.World);
+        }
         /// <summary>解除节点绑定并异步关闭，释放完成前不能重新创建。</summary>
         [ContextMenu("SDK/关闭连接")]
         public void Shutdown()
@@ -72,7 +82,11 @@ namespace MyVerseXRSDK.EditorDemos
             closing.Shutdown(result => { if (ReferenceEquals(Client, closing)) Client = null; LogResult("关闭", result); });
         }
         [ContextMenu("空间/模拟头部前移0.25m")]
-        private void MoveHead() => head.localPosition += Vector3.forward * 0.25f;
+        private void MoveHead()
+        {
+            if (!DemoConsole.RequirePlay(this) || head == null) return;
+            head.localPosition += Vector3.forward * 0.25f;
+        }
 
         [ContextMenu("空间/切换同房间虚影")]
         private void ToggleSameRoom()
@@ -96,9 +110,19 @@ namespace MyVerseXRSDK.EditorDemos
 
         private bool RequireRunning()
         {
+            if (!DemoConsole.RequirePlay(this)) return false;
             if (Client != null && Client.State == SdkClientState.Running) return true;
             Debug.LogWarning("[空间Demo] 客户端未运行。", this);
             return false;
+        }
+
+        private Transform[] CollectTrackedNodes()
+        {
+            if (leftHand == null && rightHand == null) return Array.Empty<Transform>();
+            var nodes = new List<Transform>(2);
+            if (leftHand != null) nodes.Add(leftHand);
+            if (rightHand != null) nodes.Add(rightHand);
+            return nodes.ToArray();
         }
         private void LogResult(string action, SdkResult result)
         {

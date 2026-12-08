@@ -9,6 +9,7 @@ namespace MyVerseXRSDK
         private readonly MediaOptions options;
         private readonly Func<double> clock;
         private readonly Action<SdkResult> report;
+        private readonly Func<bool> isHostDestroying;
         private IDisposable post;
         private IDisposable delete;
         private Action<WhipReply> callback;
@@ -20,8 +21,15 @@ namespace MyVerseXRSDK
         private double deadline;
         internal bool IsReleased => closed && !postPending && !deletePending;
 
-        internal WhipSessionLease(IWhipExchange exchange, MediaOptions options, Func<double> clock, Action<SdkResult> report)
-        { this.exchange = exchange; this.options = options; this.clock = clock; this.report = report; }
+        internal WhipSessionLease(IWhipExchange exchange, MediaOptions options, Func<double> clock, Action<SdkResult> report,
+            Func<bool> isHostDestroying = null)
+        {
+            this.exchange = exchange;
+            this.options = options;
+            this.clock = clock;
+            this.report = report;
+            this.isHostDestroying = isHostDestroying;
+        }
 
         internal void Start(string url, string offer, Action<WhipReply> completed)
         {
@@ -61,6 +69,23 @@ namespace MyVerseXRSDK
             if (closed) return;
             closed = true;
             callback = null;
+            if (isHostDestroying != null && isHostDestroying())
+            {
+                if (postPending)
+                {
+                    postPending = false;
+                    post?.Dispose();
+                    post = null;
+                }
+                BeginDelete();
+                if (deletePending)
+                {
+                    deletePending = false;
+                    delete?.Dispose();
+                    delete = null;
+                }
+                return;
+            }
             deadline = clock() + options.RemoteCleanupSeconds;
             BeginDelete();
         }
@@ -93,11 +118,14 @@ namespace MyVerseXRSDK
 
         internal void Tick()
         {
-            if (!closed || IsReleased || clock() < deadline) return;
+            if (!closed || IsReleased) return;
+            bool hostDestroying = isHostDestroying != null && isHostDestroying();
+            if (!hostDestroying && clock() < deadline) return;
             postPending = deletePending = false;
             post?.Dispose(); delete?.Dispose();
             post = delete = null;
-            report(SdkResult.Fail(SdkErrorCode.Timeout, "WHIP远端清理预算耗尽，远端结果未知"));
+            if (!hostDestroying)
+                report(SdkResult.Fail(SdkErrorCode.Timeout, "WHIP远端清理预算耗尽，远端结果未知"));
         }
     }
 }

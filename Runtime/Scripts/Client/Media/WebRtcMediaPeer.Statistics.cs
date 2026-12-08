@@ -93,6 +93,8 @@ namespace MyVerseXRSDK
                 {
                     host.Log.Write(SdkLogLevel.Warning, "Streaming", $"[MVXRSDK] 检测到视频轨持续{options.VideoStallTimeoutSeconds:F0}秒无发送字节，触发自动重连恢复");
                     Fail($"视频轨持续{options.VideoStallTimeoutSeconds:F0}秒无数据发送（可能硬编异常）", true);
+                    snapshot = default;
+                    return false;
                 }
             }
             lastVideoBytes = videoBytes; lastAudioBytes = audioBytes; lastStatsTime = now;

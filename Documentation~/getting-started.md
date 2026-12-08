@@ -13,7 +13,7 @@
 ## 2. 安装并找到示例（二选一）
 
 - **使用分发包的业务工程：** 打开 Unity 的 **Package Manager**（Window 菜单下，部分版本在 Package Management 子菜单）。从 `+` 菜单选 **Install/Add package from git URL**，按版本策略填入包仓地址：
-  - **锁定当前版本：** `https://github.com/lucas-hai/myverseXRSDK.git#v4.0.0-preview.7`（以包仓出现该标签为准；发布前可用 **Install/Add package from tarball** 导入本地 `.tgz`）。
+  - **锁定当前版本：** `https://github.com/lucas-hai/myverseXRSDK.git#v4.1.0`（以包仓出现该标签为准；发布前可用 **Install/Add package from tarball** 导入本地 `.tgz`）。
   - **持续跟进 4.x 最新版：** `https://github.com/lucas-hai/myverseXRSDK.git#main`（后续有新版本时，在 Package Manager 选中本包点 **Update** 即可更新）。
   - **旧项目留在 3.x 跟进热修：** `https://github.com/lucas-hai/myverseXRSDK.git#release/3.x`（或锁定 `#v3.3.5`，切勿省略 `#...` 否则默认拉取 4.x）。
   - 也可以选择 **Install/Add package from disk**，指向分发包的 `package.json`。等编译完成，在 **MyVerse XR SDK → Samples → Editor Integration Demos → Import** 导入示例。到 Project 的 `Assets/Samples/` 下，打开导入副本的 `Scenes/01_Connection.unity`。
@@ -99,5 +99,6 @@ public sealed class RoomConnection : MonoBehaviour
 | 已有推流地址，先试画面 | `04_Streaming`；[两种推流方式](index.md#streaming-routes) | 手动开始后在**接收端**看到独立相机的画面；不需先跑 01、03 或 07。 |
 | 由中控选中某个机位再播 | `07_ControlledStreaming`；[两种推流方式](index.md#streaming-routes) | 入房 → 手动申请 → 中控下发开流通知 → 媒体连接 → 接收端有画面。 |
 | 切换关卡不重建客户端 | `05_CrossSceneA`、`06_CrossSceneB` | 换场景后仍是原来的 `RuntimeId`，空间绑定改为新场景的节点。 |
+| 接入触觉马甲配对与方位震动 | `08_Vest`；[触觉马甲](index.md#vest-haptics) | 真机收到中控分配后 `Vest.Current.IsConnected` 为 `true`（或开发机连本机 TrueGear Player），穿戴确认受击方位与包络震感。 |
 
 如果卡在中途，按你**最后看到的状态**查 [常见问题与排查顺序](index.md#troubleshooting)，不必从安装重来。

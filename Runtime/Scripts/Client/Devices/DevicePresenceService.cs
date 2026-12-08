@@ -126,11 +126,16 @@ namespace MyVerseXRSDK
             if (!devices.TryGetValue(id, out var device)) return;
             bool belongsHere = device.RoomId == session.Current.RoomId;
             float distance = belongsHere ? sameRoomDistance : options.OtherRoomDistance;
+            bool hasExistingView = views.TryGetValue(id, out var view) && view != null;
+            // 对已显示的虚影叠加空间迟滞带（VisibilityHysteresis），消除 2m 阈值边缘头部微颤导致的频繁显隐闪烁
+            float threshold = hasExistingView && distance > 0f
+                ? distance + runtime.Options.Spatial.VisibilityHysteresis
+                : distance;
             var delta = device.Position - selfPosition;
-            bool visible = (!belongsHere || sameRoom) && delta.x * delta.x + delta.z * delta.z <= distance * distance;
+            bool visible = (!belongsHere || sameRoom) && delta.x * delta.x + delta.z * delta.z <= threshold * threshold;
             if (!visible) { ReleaseView(id); return; }
             var target = new Pose(device.Position, device.Rotation);
-            if (views.TryGetValue(id, out var view) && view != null) { view.SetTarget(target); return; }
+            if (hasExistingView) { view.SetTarget(target); return; }
             views.Remove(id);
             if (prefab == null) prefab = options.AvatarPrefab != null ? options.AvatarPrefab : Resources.Load<GameObject>("Characters/Prefabs/Role");
             var instance = pool.Rent(prefab, space.ProxyRoot);

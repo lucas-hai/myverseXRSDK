@@ -29,8 +29,8 @@ namespace MyVerseXRSDK
             lock (gate)
             {
                 if (disposed) return SdkResult.Fail(SdkErrorCode.Disposed, "音频缓冲已关闭");
-                if (pcm == null || channels < 1 || channels > 2 || sampleRate < 8000 || sampleRate > 192000 || pcm.Length % channels != 0)
-                    return SdkResult.Fail(SdkErrorCode.InvalidArgument, "PCM需要完整的mono/stereo帧，采样率须在8000–192000Hz之间");
+                if (pcm == null || channels < 1 || channels > 8 || sampleRate < 8000 || sampleRate > 192000 || pcm.Length % channels != 0)
+                    return SdkResult.Fail(SdkErrorCode.InvalidArgument, "PCM需要完整的1–8声道采样帧，采样率须在8000–192000Hz之间");
                 if (pcm.Length == 0) return SdkResult.Ok;
                 if (inputRate != sampleRate)
                 {
@@ -72,7 +72,16 @@ namespace MyVerseXRSDK
             => hasLastSample ? (frame == 0 ? lastSample : Mono(pcm, channels, frame - 1)) : Mono(pcm, channels, frame);
 
         private static float Mono(float[] pcm, int channels, int frame)
-            => channels == 1 ? pcm[frame] : pcm[frame * 2] * 0.5f + pcm[frame * 2 + 1] * 0.5f;
+        {
+            int offset = frame * channels;
+            if (channels == 1) return pcm[offset];
+            if (channels == 2) return (pcm[offset] + pcm[offset + 1]) * 0.5f;
+            // 5.1 / 7.1 环绕声：按 ITU 权重折叠前置左/右与中置声道（跳过 LFE 低频效果通道 index 3），保留中置人声对白
+            if (channels >= 6) return (pcm[offset] + pcm[offset + 1]) * 0.5f + pcm[offset + 2] * 0.35355338f;
+            float sum = 0f;
+            for (int ch = 0; ch < channels; ch++) sum += pcm[offset + ch];
+            return sum / channels;
+        }
 
         private void Enqueue(float sample)
         {

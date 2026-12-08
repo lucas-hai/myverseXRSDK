@@ -87,7 +87,7 @@ namespace MyVerseXRSDK
         private void LogCallbackException(Exception error)
         {
             if (Log != null) Log.Exception("Streaming", error);
-            else MVXRSDKLog.Error(LogSanitizer.Clean(error.ToString()));
+            else Debug.LogError("[MVXRSDK][Error] " + LogSanitizer.Clean(error.ToString()));
         }
 
         public void Dispose()

@@ -16,11 +16,13 @@ namespace MyVerseXRSDK.Editor
         internal void Save(EditorApiContext context, LocalRegionDataList target, LocalRegionData draft,
             bool isNew, int index, Action<bool, string> completed)
         {
-            if (context == null || target == null || draft == null || string.IsNullOrWhiteSpace(draft.id))
+            if (context == null || target == null || draft == null)
             { completed(false, "保存目标、环境或条目无效"); return; }
+            if (!RegionEntryValidation.TryValidateEntry(draft, out string validationError))
+            { completed(false, validationError); return; }
             var existing = target.GetSet(context.Environment);
             if ((!isNew && (existing == null || index < 0 || index >= existing.entries.Count)) ||
-                (isNew && target.ContainsId(context.Environment, draft.id)))
+                HasDuplicateId(existing, draft.id, isNew ? -1 : index))
             { completed(false, "条目下标已失效或id已存在"); return; }
             var revision = new EditorAssetRevision(target);
             var snapshot = draft.Clone();
@@ -53,11 +55,12 @@ namespace MyVerseXRSDK.Editor
         {
             var set = target != null && context != null ? target.GetSet(context.Environment) : null;
             if (set == null) { completed(false, "指定环境的地块组不存在"); return; }
+            if (!RegionEntryValidation.TryValidateSet(set, out string validationError))
+            { completed(false, validationError); return; }
             var revision = new EditorAssetRevision(target);
             var snapshot = new List<LocalRegionData>(set.entries.Count);
             foreach (var entry in set.entries)
             {
-                if (entry == null) { completed(false, "地块组包含空条目，不能封签"); return; }
                 snapshot.Add(entry.Clone());
             }
             int next = 0;
@@ -110,6 +113,18 @@ namespace MyVerseXRSDK.Editor
                 finally { pumping = false; }
             }
             Advance();
+        }
+
+        private static bool HasDuplicateId(EnvironmentTileSet set, string id, int ignoreIndex)
+        {
+            if (set == null || set.entries == null) return false;
+            for (int i = 0; i < set.entries.Count; i++)
+            {
+                if (i == ignoreIndex) continue;
+                var entry = set.entries[i];
+                if (entry != null && string.Equals(entry.id, id, StringComparison.Ordinal)) return true;
+            }
+            return false;
         }
 
         private static void PersistAsset(LocalRegionDataList target)

@@ -4,7 +4,7 @@ MyVerse XR SDK 帮 Unity 应用把多台设备接入同一个中控房间，把�
 
 **第一次用，从 [第一次接入：从安装到看到 Joined](Documentation~/getting-started.md) 开始。** 里面有 Package Manager 安装步骤、无需写代码的 `01_Connection` 操作，以及可以挂到自己场景上的完整 C# 组件。若目的是先看看视频能否推通，不必先连房间，直接看下表的 04。
 
-**4.x 是不兼容3.x C# API的主版本。本包版本为 `4.0.0-preview.7`（预览版），适合按下述流程接入验证；可安装版本以独立包仓实际Tag为准，不将预览版本视为正式稳定版。**
+**4.x 是不兼容 3.x C# API 的主版本。本包版本为 `4.1.0`，适合按下述流程接入使用；可安装版本以独立包仓实际 Tag 为准。**
 
 ## 环境与安装
 
@@ -19,7 +19,7 @@ MyVerse XR SDK 帮 Unity 应用把多台设备接入同一个中控房间，把�
 |---|---|---|
 | **跟进 4.x 最新版** | `https://github.com/lucas-hai/myverseXRSDK.git#main` | 在 Package Manager 选中本包点 **Update** |
 | **留在 3.x 跟进最新热修（不升 4.x）** | `https://github.com/lucas-hai/myverseXRSDK.git#release/3.x` | 在 Package Manager 选中本包点 **Update** |
-| **封版锁死指定版本** | `...#v4.0.0-preview.7` 或 `...#v3.3.5`（以包仓实际已发布 Tag 为准） | 修改 `manifest.json` 中的 Tag 后保存 |
+| **封版锁死指定版本** | `...#v4.1.0` 或 `...#v3.3.5`（以包仓实际已发布 Tag 为准） | 修改 `manifest.json` 中的 Tag 后保存 |
 
 > 注意：不带 `#...` 的裸地址默认拉取 `main`（4.x）。仍在使用 3.x API 的工程请显式指定 `#release/3.x` 或 `#v3.3.5`，避免点击 Update 时跨大版本升级。
 
@@ -33,7 +33,7 @@ MyVerse XR SDK 帮 Unity 应用把多台设备接入同一个中控房间，把�
 
 这三项不是每个业务的必经步骤：只连房间看到第二项即可；04 直推走独立的媒体路径，不以中控入房为前提。
 
-通过客户端的 Session、Space、Devices、Admission、Billing、Director、Streaming、Recording、Diagnostics 域访问能力。关闭使用 `Shutdown` / `Dispose`；同一进程只允许一个尚未安全释放的客户端。
+通过客户端的 Session、Space、Devices、Admission、Billing、Director、Streaming、Recording、Vest、Diagnostics 域访问能力。关闭使用 `Shutdown` / `Dispose`；同一进程只允许一个尚未安全释放的客户端。
 
 SDK只写专用 `CalibrationRoot` 和自有表现对象，不移动地图、业务移动根或头手追踪节点。要做空间校准时，场景需明确配置 `MotionRoot → CalibrationRoot → TrackingRoot → Head`；只验证入房不需要这套层级。缺失时 SDK 不会猜测节点角色或自动移动地图。
 
@@ -56,6 +56,7 @@ SDK只写专用 `CalibrationRoot` 和自有表现对象，不移动地图、业�
 | `04_Streaming` | 手填完整WHIP URL直推；独立相机/普通RT、游戏音 |
 | `05_CrossSceneA` / `06_CrossSceneB` | 同一客户端跨场景，旧Rig解绑、新Rig绑定 |
 | `07_ControlledStreaming` | 连接中控，按配置申请机位，等待NotifyLive控制开停 |
+| `08_Vest` | 触觉马甲中控配对、6扇区方位受击与多段包络脉冲序列 |
 
 开发工作区直接打开 `Samples/EditorDemos/Scenes/`，不要在同一工程重复导入。发布脚本只在分发副本中转换为 `Samples~/EditorDemos`，分发包再通过 Package Manager → Samples → **Editor Integration Demos** 导入。除04外均在Inspector配置正式Directory或测试ControlServer，Play自动连接；业务动作通过组件菜单显式触发。04保留手动直推，具体步骤见示例说明。
 
