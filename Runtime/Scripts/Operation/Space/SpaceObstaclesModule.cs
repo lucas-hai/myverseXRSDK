@@ -74,20 +74,21 @@ namespace MyVerseXRSDK
         {
             if (obstacles == null) return;
 
-            // 先剔除被外部销毁的悬挂条目，否则下面"按数量增删"的判定会错位、并对已销毁 GO 操作引发 NRE
+            // 先剔除被外部销毁的悬挂条目
             PruneDestroyed();
 
-            var serverCount = obstacles.Count;
-            var clientCount = m_ObstacleDict.Count;
-            if (serverCount > clientCount)      AddObstacle(obstacles, parent);
-            else if (serverCount < clientCount) RemoveObstacle(obstacles);
-            else                                 UpdateObstacle(obstacles, parent);
+            // 全量快照对齐必须按 ID 集合依次执行"删旧 → 更存量 → 添新"三步，
+            // 不可按数量大小走三选一分支（否则"删 1 增 1 总数不变"或"混合增删改"会漏删旧物体、漏创新物体）
+            RemoveObstacle(obstacles);
+            UpdateObstacle(obstacles, parent);
+            AddObstacle(obstacles, parent);
         }
 
         private void AddObstacle(IReadOnlyList<GameSceneData> obstacles, Transform parent)
         {
             foreach (var obstacle in obstacles)
             {
+                if (obstacle == null || string.IsNullOrEmpty(obstacle.Id)) continue;
                 if (m_ObstacleDict.TryGetValue(obstacle.Id, out _)) continue;
 
                 var data = ResSystem.GetOrNew<ObstacleData>();
@@ -105,17 +106,29 @@ namespace MyVerseXRSDK
 
         private void RemoveObstacle(IReadOnlyList<GameSceneData> obstacles)
         {
+            if (m_ObstacleDict.Count == 0) return;
             var serverIds = new HashSet<string>();
-            foreach (var o in obstacles) serverIds.Add(o.Id);
+            foreach (var o in obstacles)
+            {
+                if (o != null && !string.IsNullOrEmpty(o.Id)) serverIds.Add(o.Id);
+            }
 
-            var toRemove = new List<string>();
+            List<string> toRemove = null;
             foreach (var key in m_ObstacleDict.Keys)
-                if (!serverIds.Contains(key)) toRemove.Add(key);
+            {
+                if (!serverIds.Contains(key)) (toRemove ??= new List<string>()).Add(key);
+            }
+            if (toRemove == null) return;
 
             foreach (var key in toRemove)
             {
                 if (!m_ObstacleDict.TryGetValue(key, out var data)) continue;
-                ResSystem.PushGameObjectInPool(GetObstacleKeyName((ObstacleType)data.data.ModuleId), data.obstacleGO);
+                if (data.obstacleGO != null)
+                {
+                    string poolKey = GetObstacleKeyName((ObstacleType)data.data.ModuleId);
+                    if (!string.IsNullOrEmpty(poolKey))
+                        ResSystem.PushGameObjectInPool(poolKey, data.obstacleGO);
+                }
                 ResSystem.PushObjectInPool(data);
                 m_ObstacleDict.Remove(key);
             }
@@ -123,8 +136,10 @@ namespace MyVerseXRSDK
 
         private void UpdateObstacle(IReadOnlyList<GameSceneData> obstacles, Transform parent)
         {
+            if (m_ObstacleDict.Count == 0) return;
             foreach (var obstacle in obstacles)
             {
+                if (obstacle == null || string.IsNullOrEmpty(obstacle.Id)) continue;
                 if (!m_ObstacleDict.TryGetValue(obstacle.Id, out var data)) continue;
                 // GO 可能已被外部销毁（如随 XR 子树卸载），判空跳过；条目会在下次 Reconcile 由 Prune 清理
                 if (data.obstacleGO == null) continue;
@@ -132,7 +147,9 @@ namespace MyVerseXRSDK
                 if (obstacle.ModuleId != data.data.ModuleId)
                 {
                     // 类型变更：回收旧 GO，按新类型重建
-                    ResSystem.PushGameObjectInPool(GetObstacleKeyName((ObstacleType)data.data.ModuleId), data.obstacleGO);
+                    string oldPoolKey = GetObstacleKeyName((ObstacleType)data.data.ModuleId);
+                    if (!string.IsNullOrEmpty(oldPoolKey))
+                        ResSystem.PushGameObjectInPool(oldPoolKey, data.obstacleGO);
                     data.obstacleGO = CreateObstacle(obstacle, parent);
                     if (data.obstacleGO == null)
                     {
@@ -142,9 +159,13 @@ namespace MyVerseXRSDK
                 }
                 else
                 {
-                    var scale = ResolveScale(obstacle);
-                    data.obstacleGO.transform.localPosition = new Vector3(obstacle.Position.X, obstacle.Position.Y, obstacle.Position.Z);
-                    data.obstacleGO.transform.localScale = scale;
+                    var sob = data.obstacleGO.GetComponent<SpaceObstacles>();
+                    if (sob != null)
+                    {
+                        sob.SetObstacleInfo((ObstacleType)obstacle.ModuleId, obstacle.Radius, obstacle.Len, obstacle.Width);
+                    }
+                    data.obstacleGO.transform.localPosition = ResolvePosition(obstacle);
+                    data.obstacleGO.transform.localScale = ResolveScale(obstacle);
                 }
                 data.data = obstacle;
             }
@@ -172,9 +193,14 @@ namespace MyVerseXRSDK
             if (sob == null) { MVXRSDKLog.Error($"CreateObstacle: 障碍物 {obstacle.Id} 缺少 SpaceObstacles 组件"); return null; }
             sob.SetObstacleInfo(type, obstacle.Radius, obstacle.Len, obstacle.Width);
 
-            go.transform.localPosition = new Vector3(obstacle.Position.X, obstacle.Position.Y, obstacle.Position.Z);
+            go.transform.localPosition = ResolvePosition(obstacle);
             go.transform.localScale = ResolveScale(obstacle);
             return go;
+        }
+
+        private static Vector3 ResolvePosition(GameSceneData o)
+        {
+            return o?.Position == null ? Vector3.zero : new Vector3(o.Position.X, o.Position.Y, o.Position.Z);
         }
 
         private static Vector3 ResolveScale(GameSceneData o)

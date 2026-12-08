@@ -54,7 +54,7 @@ namespace MyVerseXRSDK
             // 检测是不是超过容量
             if (maxCapacity != -1 && PoolQueue.Count >= maxCapacity)
             {
-                GameObject.Destroy(obj);
+                DestroyObjectSafe(obj);
                 return false;
             }
 
@@ -110,25 +110,40 @@ namespace MyVerseXRSDK
             maxCapacity = -1;
             if (!pushThisToPool)
             {
-                // 真实销毁 这里由于删除层级根物体 会导致下方所有对象都被删除，所以不需要单独删除PoolQueue
-                GameObject.Destroy(RootTransform.gameObject);
+                // 真实销毁：删除层级根物体会连带销毁下方所有入池子物体
+                if (RootTransform != null)
+                {
+                    DestroyObjectSafe(RootTransform.gameObject);
+                }
             }
             else
             {
                 // 销毁队列中的全部游戏物体
                 foreach (GameObject item in PoolQueue)
                 {
-                    GameObject.Destroy(item);
+                    DestroyObjectSafe(item);
                 }
 
                 // 扔进对象池
-                RootTransform.gameObject.name = PoolSystem.PoolLayerGameObjectName;
-                PoolSystem.PushGameObject(RootTransform.gameObject);
+                if (RootTransform != null)
+                {
+                    RootTransform.gameObject.name = PoolSystem.PoolLayerGameObjectName;
+                    PoolSystem.PushGameObject(RootTransform.gameObject);
+                }
                 PoolSystem.PushObject(this);
             }
             // 队列清理
             PoolQueue.Clear();
             RootTransform = null;
+        }
+
+        internal static void DestroyObjectSafe(GameObject go)
+        {
+            if (go == null || MVXRSDK.IsInHostOnDestroy) return;
+            if (Application.isPlaying)
+                UnityEngine.Object.Destroy(go);
+            else
+                UnityEngine.Object.DestroyImmediate(go);
         }
         #endregion
 

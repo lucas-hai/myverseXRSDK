@@ -61,6 +61,7 @@ namespace MyVerseXRSDK
         private const float RETRY_DELAY_MAX = 30f;
         private const int MAX_ATTEMPTS = 5;
         private const float REQUEST_TIMEOUT_SEC = 30f;
+        private const int MAX_DECOMPRESSED_BYTES = 16 * 1024 * 1024;
 
         // 服务端踢线指令：单字节 payload [3]。来源：中控登录会话冲突时主动关闭旧连接。
         internal const byte ServerControlByte_Kick = 3;
@@ -316,22 +317,29 @@ namespace MyVerseXRSDK
             byte[] responseData = response.Data.ToByteArray();
             if (response.Zip)
             {
-                responseData = GZipDecompress(responseData);
+                if (!TryGZipDecompress(responseData, out responseData))
+                {
+                    return;
+                }
             }
 
             if (m_ClientRequests.TryGetValue(response.ReqId, out var cr))
             {
                 // 先移出在途字典再回调业务，允许回调内安全重入发起新请求
                 m_ClientRequests.Remove(response.ReqId);
-                cr.CallBack?.Invoke(response.Code, responseData);
+                try { cr.CallBack?.Invoke(response.Code, responseData); }
+                catch (Exception ex) { MVXRSDKLog.Error($"SocketModule:请求回调异常 api={cr.MessageType} → {ex}"); }
                 return;
             }
 
-            if (m_ClientSubscribes.TryGetValue(response.MessageType, out var cd))
+            if (m_ClientSubscribes.TryGetValue(response.MessageType, out var cd) && cd.Count > 0)
             {
-                for (int i = 0; i < cd.Count; i++)
+                // 快照遍历 + 异常隔离：允许消息回调内安全重入 Subscribe / Unsubscribe / UnInit
+                var snapshot = cd.ToArray();
+                for (int i = 0; i < snapshot.Length; i++)
                 {
-                    cd[i].CallBack(response.Code, responseData);
+                    try { snapshot[i].CallBack?.Invoke(response.Code, responseData); }
+                    catch (Exception ex) { MVXRSDKLog.Error($"SocketModule:推送回调异常 api={response.MessageType} → {ex}"); }
                 }
             }
         }
@@ -344,6 +352,14 @@ namespace MyVerseXRSDK
         {
             if (!IsConnect || WebSocket == null)
             {
+                callBack?.Invoke(-1, null);
+                return;
+            }
+
+            int dotIndex = string.IsNullOrEmpty(api) ? -1 : api.IndexOf('.');
+            if (dotIndex <= 0 || dotIndex >= api.Length - 1)
+            {
+                MVXRSDKLog.Error($"SocketModule.SendMessage: 非法消息路由格式 '{api}'（期望 module.service）");
                 callBack?.Invoke(-1, null);
                 return;
             }
@@ -362,7 +378,6 @@ namespace MyVerseXRSDK
                 });
             }
 
-            int dotIndex = api.IndexOf('.');
             WSMessage wsMessage = new WSMessage
             {
                 Module = api[..dotIndex],
@@ -399,14 +414,41 @@ namespace MyVerseXRSDK
 
         #endregion
 
-        private static byte[] GZipDecompress(byte[] bytes)
+        internal static bool TryGZipDecompress(byte[] bytes, out byte[] decompressed)
         {
-            if (bytes == null || bytes.Length == 0) return bytes;
-            using var src = new MemoryStream(bytes);
-            using var gz = new GZipStream(src, CompressionMode.Decompress);
-            using var dst = new MemoryStream();
-            gz.CopyTo(dst);
-            return dst.ToArray();
+            if (bytes == null || bytes.Length == 0)
+            {
+                decompressed = bytes;
+                return true;
+            }
+            try
+            {
+                using var src = new MemoryStream(bytes);
+                using var gz = new GZipStream(src, CompressionMode.Decompress);
+                using var dst = new MemoryStream();
+                byte[] chunk = new byte[8192];
+                int total = 0;
+                int read;
+                while ((read = gz.Read(chunk, 0, chunk.Length)) > 0)
+                {
+                    total += read;
+                    if (total > MAX_DECOMPRESSED_BYTES)
+                    {
+                        MVXRSDKLog.Error($"SocketModule: GZip 解压大小超过上限 {MAX_DECOMPRESSED_BYTES} 字节，丢弃异常帧");
+                        decompressed = null;
+                        return false;
+                    }
+                    dst.Write(chunk, 0, read);
+                }
+                decompressed = dst.ToArray();
+                return true;
+            }
+            catch (Exception ex)
+            {
+                MVXRSDKLog.Error($"SocketModule: GZip 解压失败，丢弃损坏帧 → {ex.Message}");
+                decompressed = null;
+                return false;
+            }
         }
 
         #region 超时清理

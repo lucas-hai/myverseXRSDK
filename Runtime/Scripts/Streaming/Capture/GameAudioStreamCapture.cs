@@ -43,18 +43,41 @@ namespace MyVerseXRSDK.Streaming
         [DisallowMultipleComponent]
         internal sealed class Tap : MonoBehaviour
         {
-            private int m_SampleRate;
+            private volatile int m_SampleRate;
 
             private void OnEnable()
             {
-                // AudioSettings.outputSampleRate 必须主线程读，audio thread 不行 → 在此缓存
-                m_SampleRate = AudioSettings.outputSampleRate;
+                // AudioSettings.outputSampleRate 必须主线程读，audio thread 不行 → 在此缓存并订阅设备切换刷新
+                RefreshSampleRate();
+                AudioSettings.OnAudioConfigurationChanged -= HandleAudioConfigChanged;
+                AudioSettings.OnAudioConfigurationChanged += HandleAudioConfigChanged;
+            }
+
+            private void OnDisable()
+            {
+                AudioSettings.OnAudioConfigurationChanged -= HandleAudioConfigChanged;
+            }
+
+            private void HandleAudioConfigChanged(bool deviceWasChanged)
+            {
+                RefreshSampleRate();
+            }
+
+            private void RefreshSampleRate()
+            {
+                int rate = AudioSettings.outputSampleRate;
+                if (rate >= 8000 && rate <= 192000)
+                {
+                    m_SampleRate = rate;
+                }
             }
 
             private void OnAudioFilterRead(float[] data, int channels)
             {
+                int rate = m_SampleRate;
+                if (data == null || channels < 1 || channels > 8 || rate < 8000 || rate > 192000) return;
                 // data 是交错 PCM；不修改即可，filter chain 会把它继续传给扬声器
-                MVXRSDK.PushGameAudioPcm(data, m_SampleRate, channels);
+                MVXRSDK.PushGameAudioPcm(data, rate, channels);
             }
         }
     }

@@ -264,7 +264,7 @@ namespace MyVerseXRSDK
                 return;
             }
             // 不通过缓存池
-            MonoSystem.Start_Coroutine(DoInstantiateGameObjectAsync(assetPath, callBack, parent));
+            MonoSystem.Start_Coroutine(DoInstantiateGameObjectAsync(assetPath, callBack, parent, keyName));
         }
 
 
@@ -288,27 +288,37 @@ namespace MyVerseXRSDK
                 return;
             }
             // 不通过缓存池
-            MonoSystem.Start_Coroutine(DoInstantiateGameObjectAsync<T>(assetPath, callBack, parent));
+            MonoSystem.Start_Coroutine(DoInstantiateGameObjectAsync<T>(assetPath, callBack, parent, keyName));
         }
 
-        static IEnumerator DoInstantiateGameObjectAsync(string assetPath, Action<GameObject> callBack = null, Transform parent = null)
+        static IEnumerator DoInstantiateGameObjectAsync(string assetPath, Action<GameObject> callBack = null, Transform parent = null, string keyName = null)
         {
             ResourceRequest resourceRequest = Resources.LoadAsync<GameObject>(assetPath);
             yield return resourceRequest;
             GameObject prefab = resourceRequest.asset as GameObject;
-            GameObject go = GameObject.Instantiate<GameObject>(prefab);
-            go.name = prefab.name;
-            //UnloadAsset(prefab);
+            if (prefab == null)
+            {
+                MVXRSDKLog.Error($"ResSystem.DoInstantiateGameObjectAsync: 资源不存在 {assetPath}");
+                callBack?.Invoke(null);
+                yield break;
+            }
+            GameObject go = GameObject.Instantiate<GameObject>(prefab, parent);
+            go.name = keyName ?? prefab.name;
             callBack?.Invoke(go);
         }
-        static IEnumerator DoInstantiateGameObjectAsync<T>(string assetPath, Action<T> callBack = null, Transform parent = null) where T : UnityEngine.Object
+        static IEnumerator DoInstantiateGameObjectAsync<T>(string assetPath, Action<T> callBack = null, Transform parent = null, string keyName = null) where T : UnityEngine.Object
         {
             ResourceRequest resourceRequest = Resources.LoadAsync<GameObject>(assetPath);
             yield return resourceRequest;
             GameObject prefab = resourceRequest.asset as GameObject;
-            GameObject go = GameObject.Instantiate<GameObject>(prefab);
-            go.name = prefab.name;
-            //UnloadAsset(prefab);
+            if (prefab == null)
+            {
+                MVXRSDKLog.Error($"ResSystem.DoInstantiateGameObjectAsync: 资源不存在 {assetPath}");
+                callBack?.Invoke(null);
+                yield break;
+            }
+            GameObject go = GameObject.Instantiate<GameObject>(prefab, parent);
+            go.name = keyName ?? prefab.name;
             callBack?.Invoke(go.GetComponent<T>());
         }
         #endregion

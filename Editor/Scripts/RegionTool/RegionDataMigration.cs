@@ -1,3 +1,5 @@
+using System;
+using System.Collections.Generic;
 using UnityEditor;
 using UnityEngine;
 
@@ -76,5 +78,67 @@ namespace MyVerseXRSDK.Editor
             dataList.activeEnvironment = env;
             EditorUtility.SetDirty(dataList);
         }
+
+        /// <summary>校验单条地块数据的数值合法性（非空 id、正有限长宽、有限坐标与旋转向量）。</summary>
+        internal static bool ValidateEntry(LocalRegionData entry, out string error)
+        {
+            if (entry == null)
+            {
+                error = "地块条目为空";
+                return false;
+            }
+            string trimmedId = entry.id?.Trim();
+            if (string.IsNullOrEmpty(trimmedId))
+            {
+                error = "地块 ID 不能为空";
+                return false;
+            }
+            if (!IsPositiveFinite(entry.len) || !IsPositiveFinite(entry.width))
+            {
+                error = $"地块 [{trimmedId}] 的长（{entry.len}）与宽（{entry.width}）必须为大于 0 的有限数值";
+                return false;
+            }
+            if (!IsFiniteVector(entry.position) || !IsFiniteVector(entry.rotation))
+            {
+                error = $"地块 [{trimmedId}] 的位置或旋转包含非法数值（NaN/Infinity）";
+                return false;
+            }
+            error = null;
+            return true;
+        }
+
+        /// <summary>校验环境组内所有条目数值合法且无重复 ID（重封签与出包检查共用）。</summary>
+        internal static bool ValidateSetEntries(IReadOnlyList<LocalRegionData> entries, out string error)
+        {
+            if (entries == null || entries.Count == 0)
+            {
+                error = null;
+                return true;
+            }
+            var seenIds = new HashSet<string>(StringComparer.Ordinal);
+            for (int i = 0; i < entries.Count; i++)
+            {
+                var entry = entries[i];
+                if (!ValidateEntry(entry, out error))
+                {
+                    return false;
+                }
+                string id = entry.id.Trim();
+                if (!seenIds.Add(id))
+                {
+                    error = $"存在重复的地块 ID [{id}]";
+                    return false;
+                }
+            }
+            error = null;
+            return true;
+        }
+
+        private static bool IsPositiveFinite(float value) => !float.IsNaN(value) && !float.IsInfinity(value) && value > 0f;
+
+        private static bool IsFiniteVector(Vector3 v) =>
+            !float.IsNaN(v.x) && !float.IsInfinity(v.x) &&
+            !float.IsNaN(v.y) && !float.IsInfinity(v.y) &&
+            !float.IsNaN(v.z) && !float.IsInfinity(v.z);
     }
 }

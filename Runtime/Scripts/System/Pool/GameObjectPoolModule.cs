@@ -107,7 +107,8 @@ namespace MyVerseXRSDK
         /// <param name="gameObjects">默认要放进来的对象数组</param>
         public void InitObjectPool(string keyName, int maxCapacity = -1, GameObject[] gameObjects = null)
         {
-            if (gameObjects.Length > maxCapacity && maxCapacity != -1)
+            int incomingCount = gameObjects != null ? gameObjects.Length : 0;
+            if (incomingCount > maxCapacity && maxCapacity != -1)
             {
                 MVXRSDKLog.Error("默认容量超出最大容量限制");
                 return;
@@ -127,20 +128,21 @@ namespace MyVerseXRSDK
             }
 
             //数组大小为默认容量，数组内容作为默认对象置入对象池
-            if (gameObjects.Length > 0)
+            if (incomingCount > 0)
             {
                 int nowCapacity = poolData.PoolQueue.Count;
                 // 生成差值容量个数的物体放入对象池
-                for (int i = 0; i < gameObjects.Length; i++)
+                for (int i = 0; i < incomingCount; i++)
                 {
-                    if (i < gameObjects.Length - nowCapacity)
+                    if (gameObjects[i] == null) continue;
+                    if (i < incomingCount - nowCapacity)
                     {
                         gameObjects[i].gameObject.name = keyName;
                         poolData.PushObj(gameObjects[i].gameObject);
                     }
                     else
                     {
-                        GameObject.Destroy(gameObjects[i].gameObject);
+                        GameObjectPoolData.DestroyObjectSafe(gameObjects[i].gameObject);
                     }
                 }
             }

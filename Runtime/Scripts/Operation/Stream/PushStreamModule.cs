@@ -37,6 +37,8 @@ namespace MyVerseXRSDK
         // 当前协程使用的 WhipClient；Stop 时复用其 Delete 协程发送注销，避免重新构造
         private WhipClient m_CurrentWhip;
         private Coroutine m_HandshakeGuardCo;
+        private Coroutine m_WhipHandshakeCo;
+        private Coroutine m_WhipPostCo;
 
         internal event Action<string> OnStarted;
         internal event Action<StreamStopReason> OnStopped;
@@ -91,8 +93,12 @@ namespace MyVerseXRSDK
             if (ReferenceEquals(m_Session, startedSession) && State == PushStreamState.Starting &&
                 StreamConfig.Active.WhipHandshakeTimeoutSec > 0)
             {
+                // 总握手守卫需包含前置 ICE 收集 + WHIP POST + 远端 ICE 连通余量，
+                // 避免与 WhipHandshakeCoroutine 使用相同秒数而提前 0.5~1s 抢跑，把 WHIP 超时误报为 IceConnectionFailed
+                int guardSec = StreamConfig.Active.WhipHandshakeTimeoutSec +
+                               Math.Max(5, StreamConfig.Active.IceGatheringTimeoutSec + 2);
                 m_HandshakeGuardCo = MonoSystem.Start_Coroutine(
-                    HandshakeGuardCoroutine(startedSession, StreamConfig.Active.WhipHandshakeTimeoutSec));
+                    HandshakeGuardCoroutine(startedSession, guardSec));
             }
         }
 
@@ -116,7 +122,12 @@ namespace MyVerseXRSDK
             // 改成新 session，必须用 capture 值，避免把旧 answer 喂给新 session 协议错乱
             var session = m_Session;
             var url = CurrentWhipUrl;
-            MonoSystem.Start_Coroutine(WhipHandshakeCoroutine(sdpOffer, url, session));
+            if (m_WhipHandshakeCo != null)
+            {
+                MonoSystem.Stop_Coroutine(m_WhipHandshakeCo);
+                m_WhipHandshakeCo = null;
+            }
+            m_WhipHandshakeCo = MonoSystem.Start_Coroutine(WhipHandshakeCoroutine(sdpOffer, url, session));
         }
 
         private IEnumerator WhipHandshakeCoroutine(string sdpOffer, string whipUrl, IWebRTCSession session)
@@ -125,15 +136,16 @@ namespace MyVerseXRSDK
             if (whip == null)
             {
                 if (session == m_Session)
+                {
+                    m_WhipHandshakeCo = null;
                     FailAndReset(MVXRSDKErrorCode.WhipPostFailed, "WhipClient factory returned null");
+                }
                 yield break;
             }
             // 只有当前 gen 才更新 m_CurrentWhip 引用（避免旧协程覆盖新 session 的 whip 实例）
             if (session == m_Session) m_CurrentWhip = whip;
 
-            // 全局握手超时：覆盖 WhipClient.Post 内部重试总耗时 + 极端 transport 死锁的兜底
-            // 单次 POST 30s × 4 次重试 + 间隔 1+3+8 ≈ 132s，再加 30s buffer = 默认 60s 不够，要 ~150s
-            // StreamConfig.WhipHandshakeTimeoutSec 让业务可调
+            // 全局握手超时：覆盖 WhipClient.Post 耗时 + 极端 transport 死锁的兜底
             float deadline = Time.realtimeSinceStartup + StreamConfig.Active.WhipHandshakeTimeoutSec;
             WhipResponse resp = null;
             var postCo = MonoSystem.Start_Coroutine(WhipPostWrapper(whip, whipUrl, sdpOffer, r =>
@@ -146,18 +158,34 @@ namespace MyVerseXRSDK
                     MonoSystem.Start_Coroutine(whip.Delete(r.Location, retryOnFailure: false));
                 }
             }));
+            if (ReferenceEquals(session, m_Session))
+            {
+                m_WhipPostCo = postCo;
+            }
             while (resp == null && Time.realtimeSinceStartup < deadline)
             {
-                if (!ReferenceEquals(session, m_Session)) yield break;  // 期间发生了 Stop/Start，由回调清理迟到资源
+                if (!ReferenceEquals(session, m_Session))
+                {
+                    if (postCo != null) MonoSystem.Stop_Coroutine(postCo);
+                    whip.CancelInFlight();
+                    yield break;
+                }
                 yield return null;
             }
+            if (ReferenceEquals(m_WhipPostCo, postCo)) m_WhipPostCo = null;
             if (resp == null)
             {
                 if (postCo != null) MonoSystem.Stop_Coroutine(postCo);
+                whip.CancelInFlight();
                 if (ReferenceEquals(session, m_Session))
+                {
+                    m_WhipHandshakeCo = null;
                     FailAndReset(MVXRSDKErrorCode.WhipPostFailed, $"WHIP 握手超时 {StreamConfig.Active.WhipHandshakeTimeoutSec}s");
+                }
                 yield break;
             }
+
+            m_WhipHandshakeCo = null;
 
             // 串台防护：协程期间业务侧 Stop+Start 会换 m_Session，旧 answer 必须丢弃，
             // 否则会被错误地 SetRemoteAnswer 到新 session 导致协议错乱
@@ -254,7 +282,8 @@ namespace MyVerseXRSDK
         private void FireDelete(bool retryOnFailure = true)
         {
             if (string.IsNullOrEmpty(m_Location)) return;
-            var whip = m_CurrentWhip ?? m_WhipFactory();
+            // 用独立 WhipClient 发 DELETE，避免随后 CleanupSession 取消当前会话握手请求时误伤刚发出的 DELETE
+            var whip = m_WhipFactory() ?? m_CurrentWhip;
             if (whip == null) return;
             string loc = m_Location;
             // fire-and-forget：协程内 200/204/404 视为成功，主流程无需等待；
@@ -265,7 +294,21 @@ namespace MyVerseXRSDK
         private void CleanupSession()
         {
             StopHandshakeGuard();
-            m_CurrentWhip = null;
+            if (m_WhipHandshakeCo != null)
+            {
+                MonoSystem.Stop_Coroutine(m_WhipHandshakeCo);
+                m_WhipHandshakeCo = null;
+            }
+            if (m_WhipPostCo != null)
+            {
+                MonoSystem.Stop_Coroutine(m_WhipPostCo);
+                m_WhipPostCo = null;
+            }
+            if (m_CurrentWhip != null)
+            {
+                m_CurrentWhip.CancelInFlight();
+                m_CurrentWhip = null;
+            }
             if (m_Session == null) return;
             m_Session.OnLocalSdpReady -= OnLocalSdpReady;
             m_Session.OnConnected -= OnConnected;

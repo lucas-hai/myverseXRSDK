@@ -42,14 +42,21 @@ namespace MyVerseXRSDK
 
         public void AddEventListener(string eventName, Action action)
         {
-            if (eventInfoDic.ContainsKey(eventName))
+            if (string.IsNullOrEmpty(eventName) || action == null) return;
+            if (eventInfoDic.TryGetValue(eventName, out IEventInfo existing))
             {
-                (eventInfoDic[eventName] as EventInfo).action += action;
+                if (existing is EventInfo info)
+                {
+                    info.action += action;
+                }
+                else
+                {
+                    MVXRSDKLog.Error($"EventModule.AddEventListener: 事件 '{eventName}' 参数签名冲突（已注册带参委托）");
+                }
             }
             else
             {
-                EventInfo eventInfo = objectPoolModule.GetObject<EventInfo>();
-                if (eventInfo == null) eventInfo = new EventInfo();
+                EventInfo eventInfo = objectPoolModule.GetObject<EventInfo>() ?? new EventInfo();
                 eventInfo.Init(action);
                 eventInfoDic.Add(eventName, eventInfo);
             }
@@ -58,10 +65,17 @@ namespace MyVerseXRSDK
         /// <summary>多参监听（任意参数数量都走这条；MulticastDelegate 约束保证类型一致）</summary>
         public void AddEventListener<TAction>(string eventName, TAction action) where TAction : MulticastDelegate
         {
+            if (string.IsNullOrEmpty(eventName) || action == null) return;
             if (eventInfoDic.TryGetValue(eventName, out IEventInfo eventInfo))
             {
-                MultipleParameterEventInfo<TAction> info = (MultipleParameterEventInfo<TAction>)eventInfo;
-                info.action = (TAction)Delegate.Combine(info.action, action);
+                if (eventInfo is MultipleParameterEventInfo<TAction> info)
+                {
+                    info.action = (TAction)Delegate.Combine(info.action, action);
+                }
+                else
+                {
+                    MVXRSDKLog.Error($"EventModule.AddEventListener: 事件 '{eventName}' 参数签名冲突（期望 {typeof(TAction).Name}）");
+                }
             }
             else AddMultipleParameterEventInfo(eventName, action);
         }
@@ -79,28 +93,74 @@ namespace MyVerseXRSDK
 
         public void EventTrigger(string eventName)
         {
-            if (eventInfoDic.ContainsKey(eventName))
+            if (string.IsNullOrEmpty(eventName)) return;
+            if (!eventInfoDic.TryGetValue(eventName, out IEventInfo eventInfo)) return;
+            if (!(eventInfo is EventInfo info))
             {
-                ((EventInfo)eventInfoDic[eventName]).action?.Invoke();
+                MVXRSDKLog.Error($"EventModule.EventTrigger: 事件 '{eventName}' 参数签名不匹配（期望无参）");
+                return;
+            }
+            var handlers = info.action;
+            if (handlers == null) return;
+            foreach (var d in handlers.GetInvocationList())
+            {
+                try { ((Action)d).Invoke(); }
+                catch (Exception ex) { MVXRSDKLog.Error($"EventModule.EventTrigger('{eventName}') 订阅者异常: {ex}"); }
             }
         }
 
         public void EventTrigger<T>(string eventName, T arg)
         {
-            if (eventInfoDic.TryGetValue(eventName, out IEventInfo eventInfo))
-                ((MultipleParameterEventInfo<Action<T>>)eventInfo).action?.Invoke(arg);
+            if (string.IsNullOrEmpty(eventName)) return;
+            if (!eventInfoDic.TryGetValue(eventName, out IEventInfo eventInfo)) return;
+            if (!(eventInfo is MultipleParameterEventInfo<Action<T>> info))
+            {
+                MVXRSDKLog.Error($"EventModule.EventTrigger: 事件 '{eventName}' 参数签名不匹配");
+                return;
+            }
+            var handlers = info.action;
+            if (handlers == null) return;
+            foreach (var d in handlers.GetInvocationList())
+            {
+                try { ((Action<T>)d).Invoke(arg); }
+                catch (Exception ex) { MVXRSDKLog.Error($"EventModule.EventTrigger('{eventName}') 订阅者异常: {ex}"); }
+            }
         }
 
         public void EventTrigger<T0, T1>(string eventName, T0 arg0, T1 arg1)
         {
-            if (eventInfoDic.TryGetValue(eventName, out IEventInfo eventInfo))
-                ((MultipleParameterEventInfo<Action<T0, T1>>)eventInfo).action?.Invoke(arg0, arg1);
+            if (string.IsNullOrEmpty(eventName)) return;
+            if (!eventInfoDic.TryGetValue(eventName, out IEventInfo eventInfo)) return;
+            if (!(eventInfo is MultipleParameterEventInfo<Action<T0, T1>> info))
+            {
+                MVXRSDKLog.Error($"EventModule.EventTrigger: 事件 '{eventName}' 参数签名不匹配");
+                return;
+            }
+            var handlers = info.action;
+            if (handlers == null) return;
+            foreach (var d in handlers.GetInvocationList())
+            {
+                try { ((Action<T0, T1>)d).Invoke(arg0, arg1); }
+                catch (Exception ex) { MVXRSDKLog.Error($"EventModule.EventTrigger('{eventName}') 订阅者异常: {ex}"); }
+            }
         }
 
         public void EventTrigger<T0, T1, T2>(string eventName, T0 arg0, T1 arg1, T2 arg2)
         {
-            if (eventInfoDic.TryGetValue(eventName, out IEventInfo eventInfo))
-                ((MultipleParameterEventInfo<Action<T0, T1, T2>>)eventInfo).action?.Invoke(arg0, arg1, arg2);
+            if (string.IsNullOrEmpty(eventName)) return;
+            if (!eventInfoDic.TryGetValue(eventName, out IEventInfo eventInfo)) return;
+            if (!(eventInfo is MultipleParameterEventInfo<Action<T0, T1, T2>> info))
+            {
+                MVXRSDKLog.Error($"EventModule.EventTrigger: 事件 '{eventName}' 参数签名不匹配");
+                return;
+            }
+            var handlers = info.action;
+            if (handlers == null) return;
+            foreach (var d in handlers.GetInvocationList())
+            {
+                try { ((Action<T0, T1, T2>)d).Invoke(arg0, arg1, arg2); }
+                catch (Exception ex) { MVXRSDKLog.Error($"EventModule.EventTrigger('{eventName}') 订阅者异常: {ex}"); }
+            }
         }
 
         #endregion
@@ -109,18 +169,27 @@ namespace MyVerseXRSDK
 
         public void RemoveEventListener(string eventName, Action action)
         {
-            if (eventInfoDic.TryGetValue(eventName, out IEventInfo eventInfo))
+            if (string.IsNullOrEmpty(eventName) || action == null) return;
+            if (eventInfoDic.TryGetValue(eventName, out IEventInfo eventInfo) && eventInfo is EventInfo info)
             {
-                ((EventInfo)eventInfo).action -= action;
+                info.action -= action;
+                if (info.action == null && eventInfoDic.Remove(eventName))
+                {
+                    info.Destory();
+                }
             }
         }
 
         public void RemoveEventListener<TAction>(string eventName, TAction action) where TAction : MulticastDelegate
         {
-            if (eventInfoDic.TryGetValue(eventName, out IEventInfo eventInfo))
+            if (string.IsNullOrEmpty(eventName) || action == null) return;
+            if (eventInfoDic.TryGetValue(eventName, out IEventInfo eventInfo) && eventInfo is MultipleParameterEventInfo<TAction> info)
             {
-                MultipleParameterEventInfo<TAction> info = (MultipleParameterEventInfo<TAction>)eventInfo;
                 info.action = (TAction)Delegate.Remove(info.action, action);
+                if (info.action == null && eventInfoDic.Remove(eventName))
+                {
+                    info.Destory();
+                }
             }
         }
         #endregion

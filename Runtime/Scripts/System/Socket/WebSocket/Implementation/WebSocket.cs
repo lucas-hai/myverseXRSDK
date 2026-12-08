@@ -90,6 +90,8 @@ namespace MyVerseXRSDK
                 closingOrDisposed = false;
                 socket = new ClientWebSocket();
                 socket.Options.KeepAliveInterval = TimeSpan.FromSeconds(15);
+                // 局域网直连防系统代理（如 Clash/企业代理）劫持导致 10s 连接超时；部分平台不支持设置 Proxy 时静默忽略
+                try { socket.Options.Proxy = null; } catch (Exception) { }
                 if (this.SubProtocols != null)
                 {
                     foreach (var protocol in this.SubProtocols)
@@ -196,6 +198,9 @@ namespace MyVerseXRSDK
         private readonly Queue<SendBuffer> sendQueue = new Queue<SendBuffer>();
         private bool isSendTaskRunning;
 
+        private const int MaxPendingFramesOnClose = 32;
+        private const int MaxReceiveMessageBytes = 16 * 1024 * 1024;
+
         private void SendBufferAsync(SendBuffer buffer)
         {
             bool startWorker = false;
@@ -203,7 +208,12 @@ namespace MyVerseXRSDK
             {
                 if (buffer.type == WebSocketMessageType.Close)
                 {
-                    sendQueue.Clear();
+                    // 保留队列尾部待发业务帧（如退出房间/退出应用前刚入队的 ReportDeviceOffline），
+                    // 仅在异常积压超出上限时丢弃陈旧帧，确保离线通知能在 Close 挥手前送达服务端
+                    while (sendQueue.Count > MaxPendingFramesOnClose)
+                    {
+                        sendQueue.Dequeue();
+                    }
                 }
                 sendQueue.Enqueue(buffer);
                 if (!isSendTaskRunning)
@@ -266,6 +276,24 @@ namespace MyVerseXRSDK
                         break;
                     }
 
+                    if (closingOrDisposed)
+                    {
+                        // 关闭排干窗口：给前序待发业务帧最多 500ms 发送时间，超时后直接释放底层连接，防止死连接悬挂后台线程
+                        try
+                        {
+                            using var drainTimeout = new CancellationTokenSource(TimeSpan.FromMilliseconds(500));
+                            await localSocket.SendAsync(new ArraySegment<byte>(buffer.data), buffer.type, true, drainTimeout.Token).ConfigureAwait(false);
+                        }
+                        catch (Exception)
+                        {
+                            SafeCancel(localCts);
+                            SocketDispose(localSocket, localCts);
+                            lock (sendQueueLock) { isSendTaskRunning = false; }
+                            break;
+                        }
+                        continue;
+                    }
+
                     var token = localCts != null ? localCts.Token : CancellationToken.None;
                     await localSocket.SendAsync(new ArraySegment<byte>(buffer.data), buffer.type, true, token).ConfigureAwait(false);
                 }
@@ -300,6 +328,10 @@ namespace MyVerseXRSDK
                 while (!isClosed && !localCts.IsCancellationRequested)
                 {
                     var result = await localSocket.ReceiveAsync(segment, localCts.Token).ConfigureAwait(false);
+                    if (ms.Length + result.Count > MaxReceiveMessageBytes)
+                    {
+                        throw new InvalidDataException($"WebSocket 单帧消息超过上限 {MaxReceiveMessageBytes} 字节");
+                    }
                     ms.Write(segment.Array, 0, result.Count);
                     if (!result.EndOfMessage) continue;
                     var data = ms.ToArray();

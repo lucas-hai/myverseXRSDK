@@ -53,8 +53,18 @@ namespace MyVerseXRSDK
             }
             AddEvent();
             MonoSystem.AddUpdateListener(Update);
+            if (loginModule == null) loginModule = new RoomModule();
+            loginModule.Reset();
             loginModule.SetDeviceId(MVXRSDK.DeviceId);
-            loginModule.RequestIpAddress(MVXRSDKConfig.HTTP_IP, MVXRSDKConfig.API_GET_CONFIG, cb);
+            loginModule.RequestIpAddress(
+                MVXRSDKConfig.HTTP_IP,
+                MVXRSDKConfig.API_GET_CONFIG,
+                cb,
+                onBackgroundDiscovered: discoveredBaseUrl =>
+                {
+                    if (!s_Initialized) return;
+                    MVXRSDK.OnDirectoryDiscoveredLate(discoveredBaseUrl);
+                });
             s_Initialized = true;
         }
         /// <summary>
@@ -73,6 +83,8 @@ namespace MyVerseXRSDK
             }
             AddEvent();
             MonoSystem.AddUpdateListener(Update);
+            if (loginModule == null) loginModule = new RoomModule();
+            loginModule.Reset();
             loginModule.SetDeviceId(MVXRSDK.DeviceId);
             loginModule.SetControlServerDirect(controlServerAddress);
             s_Initialized = true;
@@ -84,6 +96,7 @@ namespace MyVerseXRSDK
             // 四件套清理顺序：先 cancel 订阅（防止飞行回调拿到 null），再清缓存
             RemoveEvent();
             MonoSystem.RemoveUpdateListener(Update);
+            loginModule?.Reset();
             OnDisbandRoom();   // 内部调 SocketSystem.Clear → 关闭 WS 连接（关闭前已上报 offline）
             RoomId = null;
             s_OnlineReported = false;   // 静态残留防护：二次 Init 前回到初始态

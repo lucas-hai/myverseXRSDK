@@ -38,8 +38,12 @@ namespace MyVerseXRSDK
         private static int s_CooldownStartGen;
         private static string s_PendingCooldownUrl;
         private static float s_LastStopRealtime = -999f;
-        // 自动接源 pending：camera 重载缓存的相机；会话启动时消费（见 TryAutoAttachPendingCamera, Task 8 接线）
+        // 自动接源 pending：camera 重载缓存的相机；会话启动或同 URL 续期时消费
         private static UnityEngine.Camera s_PendingAutoCamera;
+        // pending 相机有效截止时间（realtimeSinceStartup）：防止未中选请求的相机无限期残留污染未来无关推流
+        private static float s_PendingAutoCameraDeadline = -1f;
+        private const float PendingCameraInitialTtlSec = 15f;
+        private const float PendingCameraPostAckGraceSec = 5f;
         // SDK 自动接上的源实例（谁接的谁清）。记实例而非 bool：相机销毁自保护或业务换源后，
         // 清理时用同一性比对，避免把业务手动接的源误清掉
         private static IStreamSource s_AutoAttachedSource;
@@ -122,7 +126,8 @@ namespace MyVerseXRSDK
                 m_RecordModule = null;
             }
 
-            // 反向顺序释放 System 层（先停常驻 WebRTC.Update 协程，再销毁内部 RT）
+            // 反向顺序释放 System 层（先中止所有在途 WHIP 请求与常驻 WebRTC.Update 协程，再销毁内部 RT）
+            UnityWebRequestHttpTransport.AbortAllInFlight();
             StopWebRtcUpdateLoop();
             TextureProviderSystem.Dispose();
             AudioMixingSystem.Dispose();
@@ -163,6 +168,7 @@ namespace MyVerseXRSDK
             s_RetryAttempts = 0;
             s_LatestStats = null;
             s_PendingAutoCamera = null;
+            s_PendingAutoCameraDeadline = -1f;
             s_AutoAttachedSource = null;
             s_LastStopRealtime = -999f;
         }
@@ -288,6 +294,9 @@ namespace MyVerseXRSDK
 
             // 新请求覆盖旧 pending（含 null：纯请求重载会清掉上一次的自动接源意图）
             s_PendingAutoCamera = autoAttachCamera;
+            s_PendingAutoCameraDeadline = autoAttachCamera != null
+                ? Time.realtimeSinceStartup + PendingCameraInitialTtlSec
+                : -1f;
 
             var req = BuildDirectorInsertRequest(source, lenses, opts.DurationSec, opts.Record, opts.FileName);
             SocketSystem.SendMessage(MessageType.CS_DIRECTOR_INSERT, req.ToByteString(),
@@ -315,25 +324,47 @@ namespace MyVerseXRSDK
             if (code != 0)
             {
                 MVXRSDKLog.Warning($"StreamManager: DirectorInsert 应答失败 code={code}");
-                s_PendingAutoCamera = null;
+                ClearPendingAutoCamera();
                 MVXRSDK.RaiseDirectorRequestResult(false);
                 return;
             }
             if (!SocketSystem.TryParse<DirectorInsert.Types.Response>(buffer, out var resp, "Stream.DirectorInsertResp"))
             {
-                s_PendingAutoCamera = null;
+                ClearPendingAutoCamera();
                 MVXRSDK.RaiseDirectorRequestResult(false);
                 return;
             }
             if (!resp.Success)
             {
                 MVXRSDKLog.Warning("StreamManager: DirectorInsert 被中控拒绝 Success=false");
-                s_PendingAutoCamera = null;
+                ClearPendingAutoCamera();
                 MVXRSDK.RaiseDirectorRequestResult(false);
                 return;
             }
+            // 请求受理后收紧 pending 相机等待窗口：若 5s 内未收到本机 NotifyLive，说明仲裁落选，自动过期不污染后续会话
+            if (!ReferenceEquals(s_PendingAutoCamera, null))
+            {
+                s_PendingAutoCameraDeadline = Time.realtimeSinceStartup + PendingCameraPostAckGraceSec;
+            }
             MVXRSDKLog.Info("StreamManager: DirectorInsert 已受理（被选中与否以 NotifyLive 为准）");
             MVXRSDK.RaiseDirectorRequestResult(true);
+        }
+
+        private static void ClearPendingAutoCamera()
+        {
+            s_PendingAutoCamera = null;
+            s_PendingAutoCameraDeadline = -1f;
+        }
+
+        private static bool HasValidPendingAutoCamera()
+        {
+            if (ReferenceEquals(s_PendingAutoCamera, null)) return false;
+            if (s_PendingAutoCameraDeadline > 0f && Time.realtimeSinceStartup > s_PendingAutoCameraDeadline)
+            {
+                ClearPendingAutoCamera();
+                return false;
+            }
+            return true;
         }
 
         internal static void PushGameAudioPcm(float[] pcm, int sampleRate, int channels)
@@ -397,16 +428,22 @@ namespace MyVerseXRSDK
                     return;
                 }
 
-                // 冷却等待中收到同一 URL：视为续期/重复指令，幂等忽略，保留冷却队列
+                // 冷却等待中收到同一 URL：视为续期/重复指令，保留冷却队列（若有新 pending 相机则待开流时自动消费）
                 if (s_CooldownStartCoroutine != null && s_PendingCooldownUrl == url)
                 {
-                    MVXRSDKLog.Info($"StreamManager: NotifyLive(start) 冷却等待中且 URL 未变，幂等忽略 url={url}");
+                    MVXRSDKLog.Info($"StreamManager: NotifyLive(start) 冷却等待中且 URL 未变，幂等保留冷却队列 url={url}");
                     return;
                 }
 
-                // 播控文档 §4.2.1 幂等语义：当前已在握手/推流且 URL 未变时直接返回，不得重置重试或断流
+                // 播控文档 §4.2.1 幂等语义：当前已在握手/推流且 URL 未变时不断流；
+                // 若业务刚发起 SendDirectorRequest(opts, newCamera) 且被中控同 URL 续期选中，直接无缝热切导演相机
                 if (m_PushModule.State != PushStreamState.Idle && m_PushModule.CurrentWhipUrl == url)
                 {
+                    if (HasValidPendingAutoCamera())
+                    {
+                        TryAutoAttachPendingCamera(allowHotReplace: true);
+                        return;
+                    }
                     MVXRSDKLog.Info($"StreamManager: NotifyLive(start) URL 未变，幂等忽略 url={url}");
                     return;
                 }
@@ -493,12 +530,13 @@ namespace MyVerseXRSDK
         /// 时机：会话启动、OnPushStreamStarting 已抛出之后——业务在事件回调里手动接源优先，
         /// 此处发现已有源即放弃（Info，预期行为非告警）。
         /// </summary>
-        private static void TryAutoAttachPendingCamera()
+        private static void TryAutoAttachPendingCamera(bool allowHotReplace = false)
         {
+            if (!HasValidPendingAutoCamera()) return;
             var cam = s_PendingAutoCamera;
-            s_PendingAutoCamera = null;   // 一次性消费
+            ClearPendingAutoCamera();   // 一次性消费
             if (ReferenceEquals(cam, null)) return;
-            if (cam == null)              // Unity 假 null：pending 期间相机被销毁
+            if (cam == null)            // Unity 假 null：pending 期间相机被销毁
             {
                 MVXRSDKLog.Warning("StreamManager: pending 自动接源相机已被销毁，放弃自动接源（推黑帧）");
                 return;
@@ -508,6 +546,21 @@ namespace MyVerseXRSDK
                 MVXRSDKLog.Warning($"StreamManager: pending 自动接源相机 Camera({cam.name}) 所在节点未激活，放弃自动接源（推黑帧）");
                 return;
             }
+
+            if (allowHotReplace && TextureProviderSystem.HasSource)
+            {
+                // 同 URL 续期切镜：若旧源是 SDK 自动接管的源则一并 Dispose，若旧源是业务手动源则仅 Detach 不 Dispose
+                bool disposeOldAuto = s_AutoAttachedSource != null &&
+                                      ReferenceEquals(TextureProviderSystem.CurrentSource, s_AutoAttachedSource);
+                var hotSource = new CameraStreamSource(cam);
+                if (TextureProviderSystem.ReplaceActiveSource(hotSource, disposePrevious: disposeOldAuto))
+                {
+                    s_AutoAttachedSource = hotSource;
+                    MVXRSDKLog.Info($"StreamManager: 同 URL 续期已无缝热切画面源 → Camera({cam.name})");
+                }
+                return;
+            }
+
             if (TextureProviderSystem.HasSource)
             {
                 MVXRSDKLog.Info("StreamManager: 业务已手动接源，自动接源跳过（手动优先）");

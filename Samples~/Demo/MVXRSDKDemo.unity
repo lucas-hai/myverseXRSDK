@@ -1133,7 +1133,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: dea443c50b19bfc4ab7487771bd621a9, type: 3}
   m_Name: 
   m_EditorClassIdentifier: 
-  dataList: {fileID: 11400000, guid: 2b9429334747baa43bdd8199d53bf143, type: 2}
+  dataList: {fileID: 0}
   alwaysShowTiles: 1
   isEditing: 0
   isNewEntry: 0
@@ -1550,7 +1550,7 @@ MonoBehaviour:
   m_EditorClassIdentifier: 
   initMode: 1
   deviceId: DEMO-DEVICE-001
-  controlServerAddress: http://192.168.1.50:7015
+  controlServerAddress: http://127.0.0.1:7015
   initOnStart: 1
   xrOffsetNode: {fileID: 794924890}
   selfNode: {fileID: 420374101}

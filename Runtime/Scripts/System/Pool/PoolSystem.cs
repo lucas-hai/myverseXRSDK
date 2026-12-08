@@ -38,11 +38,15 @@ namespace MyVerseXRSDK
         {
             if (poolRootTransform != null)
             {
-                // EditMode 测试上下文里 Destroy 是 deferred 的——用 isPlaying 切换确保两种环境都立即生效
-                if (UnityEngine.Application.isPlaying)
-                    UnityEngine.Object.Destroy(poolRootTransform.gameObject);
-                else
-                    UnityEngine.Object.DestroyImmediate(poolRootTransform.gameObject);
+                // 若正处于宿主 MVXRSDKManager.OnDestroy 回调栈中，子物体 PoolRoot 会随宿主一并被引擎销毁，
+                // 避免在 OnDestroy 内重复调用 DestroyImmediate 引发 Unity 报错
+                if (!MVXRSDK.IsInHostOnDestroy)
+                {
+                    if (UnityEngine.Application.isPlaying)
+                        UnityEngine.Object.Destroy(poolRootTransform.gameObject);
+                    else
+                        UnityEngine.Object.DestroyImmediate(poolRootTransform.gameObject);
+                }
                 poolRootTransform = null;
             }
             GameObjectPoolModule = null;

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using UnityEngine;
 
 namespace MyVerseXRSDK
@@ -30,6 +31,9 @@ namespace MyVerseXRSDK
         internal static string BaseUrl { get; private set; }
 
         private static bool m_IsBeDoingTransactionVerification;
+        private static int s_SessionGeneration;
+        private static readonly List<Action<bool>> s_PendingTransactionCallbacks = new List<Action<bool>>();
+        internal static bool IsInHostOnDestroy { get; private set; }
 
         internal static RoomAllocationStatus RoomAllocationStatus { get; private set; }
 
@@ -81,18 +85,68 @@ namespace MyVerseXRSDK
             if (MVXRSDKManager != null) return;
             GameObject root = new GameObject("MVXRSDKManager");
             // 顺序关键：MonoSystem 必须先于 MVXRSDKManager 添加。
-            // AddComponent 同步触发组件 Awake；MVXRSDKManager.Awake 内会调 *Manager.Start()，
-            // 任何 Start 内若 (未来) 调到 MonoSystem.AddUpdateListener，需要 instance 已绑定。
-            root.AddComponent<MonoSystem>();
-            root.AddComponent<MVXRSDKManager>();
+            // 同时显式调用 BindInstance 与 EnsureManagersStarted，确保 EditMode（不自动触发 Awake）与 PlayMode 行为完全一致
+            var mono = root.AddComponent<MonoSystem>();
+            MonoSystem.BindInstance(mono);
+            var manager = root.AddComponent<MVXRSDKManager>();
+            manager.EnsureManagersStarted();
             MVXRSDKManager = root.transform;
             MVXRSDKLog.Info("MVXRSDK bootstrap done");
+        }
+
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+        private static void ResetStaticStateOnDomainReloadDisabled()
+        {
+            // Unity Editor 关闭 Reload Domain 时，上一轮 PlayMode 退出不会重置静态字段。
+            // 在 BeforeSceneLoad 之前先优雅回收残余会话与原生资源并复位全部静态状态，避免二次运行锁死
+            if (s_State != MVXRSDKState.NotInitialized && s_State != MVXRSDKState.Disposed)
+            {
+                UnInitMVXRSDK();
+            }
+            else
+            {
+                HttpSystem.AbortAndClearInFlight();
+                ClearTransactionVerificationSubscribers();
+                ClearStreamEventSubscribers();
+                ClearRegionEventSubscribers();
+                ResetNodesForDomainReset();
+            }
+            MVXRSDKManager = null;
+            MonoSystem.ClearAllForDomainReset();
+            s_State = MVXRSDKState.NotInitialized;
         }
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
         private static void Init()
         {
             EnsureBootstrap();
+        }
+
+        internal static void NotifyHostDestroyed(Transform destroyedHost)
+        {
+            if (!ReferenceEquals(MVXRSDKManager, destroyedHost)) return;
+            MVXRSDKManager = null;
+            if (s_State != MVXRSDKState.NotInitialized && s_State != MVXRSDKState.Disposed)
+            {
+                IsInHostOnDestroy = true;
+                try
+                {
+                    UnInitMVXRSDK();
+                }
+                finally
+                {
+                    IsInHostOnDestroy = false;
+                }
+            }
+        }
+
+        internal static void OnDirectoryDiscoveredLate(string discoveredBaseUrl)
+        {
+            BaseUrl = discoveredBaseUrl;
+            if (s_State == MVXRSDKState.LocalReady)
+            {
+                SetState(MVXRSDKState.Connecting);
+            }
         }
 
         // ============================== System 层初始化 ==============================
@@ -136,6 +190,16 @@ namespace MyVerseXRSDK
             if (deviceId.Length > 64 || deviceId.IndexOfAny(new[] { ' ', '/', '?', '#' }) >= 0)
                 throw new ArgumentException($"deviceId 含非法字符或超长（>64）: '{deviceId}'", nameof(deviceId));
 
+            // 若宿主 MVXRSDKManager 已被外部意外销毁（含 EditMode DestroyImmediate 未触发 OnDestroy 的情形），
+            // 先自动回收残余静态状态再允许重新初始化，杜绝单例永久锁死
+            if (s_State != MVXRSDKState.NotInitialized && MVXRSDKManager == null)
+            {
+                MVXRSDKLog.Warning("MVXRSDK: 检测到宿主对象已被销毁，自动清理残留状态后重新初始化");
+                IsInHostOnDestroy = true;
+                try { UnInitMVXRSDK(); }
+                finally { IsInHostOnDestroy = false; }
+            }
+
             if (s_State == MVXRSDKState.LocalReady || s_State == MVXRSDKState.Connecting ||
                 s_State == MVXRSDKState.Connected || s_State == MVXRSDKState.Disconnected)
             {
@@ -149,15 +213,25 @@ namespace MyVerseXRSDK
             }
 
             DeviceId = deviceId;
+            s_SessionGeneration++;
+            EnsureBootstrap();
             SetState(MVXRSDKState.Initializing);
 
-            // System 层每次 Init 都重新拉起：bootstrap 只搭骨架，
-            // 二次 Init（UnInit 后）也能从干净状态开始
-            InitSystems();
+            try
+            {
+                // System 层每次 Init 都重新拉起：bootstrap 只搭骨架，
+                // 二次 Init（UnInit 后）也能从干净状态开始
+                InitSystems();
 
-            // 本地阶段：三种模式都执行，不依赖网络结果
-            InitLocalManagers();
-            SetState(MVXRSDKState.LocalReady);
+                // 本地阶段：三种模式都执行，不依赖网络结果
+                InitLocalManagers();
+                SetState(MVXRSDKState.LocalReady);
+            }
+            catch
+            {
+                s_State = MVXRSDKState.NotInitialized;
+                throw;
+            }
 
             // 网络阶段：按 mode 分发
             switch (mode)
@@ -251,12 +325,15 @@ namespace MyVerseXRSDK
 
             // 3) 系统层 reset（必须在 Manager UnInit 之后——Manager 内部还要走最后一次订阅取消）
             // 严格对称：与 InitSystems 内 4 个 *.Init() 一一对应，全部释放后下次 Init 可干净重建
+            HttpSystem.AbortAndClearInFlight();
             PoolSystem.ResetForUnInit();
             EventSystem.ResetForUnInit();
             SocketSystem.ResetAfterUnInit();
             MonoSystem.ResetForUnInit();
 
             // 4) MVXRSDK 静态字段全部 reset 到初始态，避免二次 Init 残留
+            s_SessionGeneration++;
+            s_PendingTransactionCallbacks.Clear();
             DeviceId = null;
             BaseUrl = null;
             SetRoomAllocationStatus(RoomAllocationStatus.Undistributed);
@@ -278,7 +355,8 @@ namespace MyVerseXRSDK
         {
             if (IsTransactionVerification)
             {
-                MVXRSDKLog.Warning($" 积分验证已通过，无需重复验证");
+                MVXRSDKLog.Warning("积分验证已通过，无需重复验证");
+                cb?.Invoke(true);
                 return;
             }
 
@@ -289,20 +367,35 @@ namespace MyVerseXRSDK
                 return;
             }
 
-            MVXRSDKLog.Info($"TransactionVerification->单机验证:开始积分验证");
+            if (cb != null)
+            {
+                s_PendingTransactionCallbacks.Add(cb);
+            }
 
             if (m_IsBeDoingTransactionVerification)
             {
-                MVXRSDKLog.Warning($"积分验证正在进行中，无需重复验证");
+                MVXRSDKLog.Warning("积分验证正在进行中，已合并等待同一验证结果回调");
                 return;
             }
+
+            MVXRSDKLog.Info("TransactionVerification->单机验证:开始积分验证");
             m_IsBeDoingTransactionVerification = true;
+            int expectedGen = s_SessionGeneration;
 
             BusinessManager.TransactionVerification((bool isResult) =>
             {
+                if (expectedGen != s_SessionGeneration) return;
                 m_IsBeDoingTransactionVerification = false;
                 IsTransactionVerification = isResult;
-                cb?.Invoke(isResult);
+
+                if (s_PendingTransactionCallbacks.Count == 0) return;
+                var callbacks = s_PendingTransactionCallbacks.ToArray();
+                s_PendingTransactionCallbacks.Clear();
+                for (int i = 0; i < callbacks.Length; i++)
+                {
+                    try { callbacks[i]?.Invoke(isResult); }
+                    catch (Exception ex) { MVXRSDKLog.Error($"TransactionVerification 回调异常: {ex}"); }
+                }
             });
         }
     }

@@ -220,5 +220,38 @@ namespace MyVerseXRSDK
             var nt = node.GetComponent<NetworkTransform>();
             if (nt != null) nt.SetRole(NetworkTransform.MessageType.None);
         }
+
+        /// <summary>
+        /// 将目标节点位姿解算到参考父节点（通常为 XROffsetNode）的局部坐标系：
+        /// - 若 target 直接挂在 referenceParent 下（或未提供 referenceParent），直接读取 localPosition/localEulerAngles（零额外变换）；
+        /// - 若中间隔了 Camera Offset / 移动父节点等多级层级，自动换算到 referenceParent 局部空间，消除多级 XR Rig 坐标系错位。
+        /// </summary>
+        internal static void ResolvePoseInParentSpace(Transform target, Transform referenceParent, out Vector3 localPos, out Vector3 localEuler)
+        {
+            if (target == null)
+            {
+                localPos = Vector3.zero;
+                localEuler = Vector3.zero;
+                return;
+            }
+            if (referenceParent == null || ReferenceEquals(target.parent, referenceParent))
+            {
+                localPos = target.localPosition;
+                localEuler = target.localEulerAngles;
+                return;
+            }
+            localPos = referenceParent.InverseTransformPoint(target.position);
+            localEuler = (Quaternion.Inverse(referenceParent.rotation) * target.rotation).eulerAngles;
+        }
+
+        private static void ResetNodesForDomainReset()
+        {
+            m_SelfTransform = null;
+            m_XROffsetNode = null;
+            OnXROffsetNodeRegistered = null;
+            OnXROffsetNodeUnregistered = null;
+            OnSelfNodeRegistered = null;
+            OnSelfNodeUnregistered = null;
+        }
     }
 }

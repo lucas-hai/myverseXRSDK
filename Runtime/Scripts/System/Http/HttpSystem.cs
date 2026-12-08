@@ -1,5 +1,6 @@
 using System;
 using System.Collections;
+using System.Collections.Generic;
 using UnityEngine.Networking;
 
 namespace MyVerseXRSDK
@@ -25,6 +26,24 @@ namespace MyVerseXRSDK
     internal static class HttpSystem
     {
         private const int REQUEST_TIMEOUT_SEC = 10;
+        // 追踪所有飞行中的 UnityWebRequest：Unity StopAllCoroutines 不会执行协程状态机的 using Finally，
+        // UnInit 时必须主动 Abort + Dispose，防止原生句柄与非托管缓冲区泄漏
+        private static readonly HashSet<UnityWebRequest> s_InFlightRequests = new HashSet<UnityWebRequest>();
+
+        /// <summary>中止并释放所有飞行中的 HTTP 请求（UnInit / Domain Reset 专用）。</summary>
+        internal static void AbortAndClearInFlight()
+        {
+            if (s_InFlightRequests.Count == 0) return;
+            var snapshot = new List<UnityWebRequest>(s_InFlightRequests);
+            s_InFlightRequests.Clear();
+            for (int i = 0; i < snapshot.Count; i++)
+            {
+                var req = snapshot[i];
+                if (req == null) continue;
+                try { req.Abort(); } catch { }
+                try { req.Dispose(); } catch { }
+            }
+        }
 
         /// <summary>
         /// 发送 HTTP 请求
@@ -48,7 +67,15 @@ namespace MyVerseXRSDK
 
             UnityWebRequest request = BuildRequest(url, requestType, body);
             if (isLog) MVXRSDKLog.Info($"HttpSystem:[{requestType}] {url}");
-            MonoSystem.Start_Coroutine(SendCoroutine(request, callBack, isLog));
+            s_InFlightRequests.Add(request);
+            var routine = MonoSystem.Start_Coroutine(SendCoroutine(request, callBack, isLog));
+            if (routine == null)
+            {
+                // MonoSystem 不可用（如纯 EditMode 无宿主或正在销毁）：立即释放原生句柄并回报失败
+                s_InFlightRequests.Remove(request);
+                request.Dispose();
+                callBack?.Invoke(new HttpCallBackArgs { HasError = true, Value = "MonoSystem coroutine host unavailable" });
+            }
         }
 
         private static UnityWebRequest BuildRequest(string url, HttpRequestType type, byte[] body)
@@ -85,9 +112,15 @@ namespace MyVerseXRSDK
 
         private static IEnumerator SendCoroutine(UnityWebRequest request, HttpSendDataCallBack callBack, bool isLog)
         {
-            using (request)
+            try
             {
                 yield return request.SendWebRequest();
+
+                // 若在等待期间已被 AbortAndClearInFlight 主动清理并 Dispose，不再读取已释放对象
+                if (!s_InFlightRequests.Remove(request))
+                {
+                    yield break;
+                }
 
                 var args = new HttpCallBackArgs();
                 if (request.result != UnityWebRequest.Result.Success)
@@ -111,6 +144,17 @@ namespace MyVerseXRSDK
                 catch (Exception ex)
                 {
                     MVXRSDKLog.Error($"HttpSystem:回调异常 → {ex.Message}");
+                }
+            }
+            finally
+            {
+                if (s_InFlightRequests.Remove(request))
+                {
+                    request.Dispose();
+                }
+                else
+                {
+                    try { request.Dispose(); } catch { }
                 }
             }
         }

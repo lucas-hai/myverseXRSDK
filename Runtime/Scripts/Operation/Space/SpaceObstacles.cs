@@ -28,15 +28,21 @@ namespace MyVerseXRSDK
         [SerializeField]
         private float m_DisMapThreshold = 1f;
 
+        private const float VisibilityHysteresisMeters = 0.15f;
+
         private GameObject m_Container;
-        private float m_CachedThresholdSqr;
+        private float m_EnterThresholdSqr;
+        private float m_ExitThresholdSqr;
 
         private Vector2 m_ObstaclePos;
         private Vector2 m_XRPos;
 
         void Awake()
         {
-            m_Container = transform.GetChild(0).gameObject;
+            if (transform.childCount > 0)
+            {
+                m_Container = transform.GetChild(0).gameObject;
+            }
         }
 
         void OnEnable()
@@ -62,11 +68,14 @@ namespace MyVerseXRSDK
             m_ObstacleLength = length;
             m_ObstacleWidth = height;
 
-            // 预算障碍物补偿平方值，避免 LateUpdate 每帧重算
+            // 预算障碍物进入/离开补偿平方阈值（带迟滞带避免玩家站在警戒边缘呼吸微动导致高频闪烁）
             float compensationSqr = type == ObstacleType.Oval
                 ? radius * radius
                 : Mathf.Max(length, height) * Mathf.Max(length, height);
-            m_CachedThresholdSqr = m_DisMapThreshold * m_DisMapThreshold + compensationSqr;
+            float enterDist = Mathf.Max(0f, m_DisMapThreshold);
+            float exitDist = enterDist + VisibilityHysteresisMeters;
+            m_EnterThresholdSqr = enterDist * enterDist + compensationSqr;
+            m_ExitThresholdSqr = exitDist * exitDist + compensationSqr;
         }
 
 
@@ -85,16 +94,25 @@ namespace MyVerseXRSDK
             var xr = MVXRSDK.SelfTransform;
             if (xr == null) return;
 
+            Transform referenceSpace = transform.parent != null ? transform.parent : MVXRSDK.XROffsetNode;
+            MVXRSDK.ResolvePoseInParentSpace(xr, referenceSpace, out Vector3 selfInSpace, out _);
+
             m_ObstaclePos.x = transform.localPosition.x;
             m_ObstaclePos.y = transform.localPosition.z;
-            m_XRPos.x = xr.localPosition.x;
-            m_XRPos.y = xr.localPosition.z;
+            m_XRPos.x = selfInSpace.x;
+            m_XRPos.y = selfInSpace.z;
 
             float dx = m_ObstaclePos.x - m_XRPos.x;
             float dy = m_ObstaclePos.y - m_XRPos.y;
             float distSqr = dx * dx + dy * dy;
 
-            m_Container.SetActive(distSqr <= m_CachedThresholdSqr);
+            bool currentlyActive = m_Container.activeSelf;
+            float thresholdSqr = currentlyActive ? m_ExitThresholdSqr : m_EnterThresholdSqr;
+            bool shouldActive = distSqr <= thresholdSqr;
+            if (currentlyActive != shouldActive)
+            {
+                m_Container.SetActive(shouldActive);
+            }
         }
 
 

@@ -13,8 +13,6 @@
     "precompiledReferences": [
         "Google.Protobuf.dll",
         "System.Runtime.CompilerServices.Unsafe.dll",
-        "zlib.net.dll",
-        "ICSharpCode.SharpZipLib.dll",
         "Newtonsoft.Json.dll"
     ],
     "autoReferenced": true,

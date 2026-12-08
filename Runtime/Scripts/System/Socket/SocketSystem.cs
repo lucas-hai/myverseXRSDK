@@ -89,15 +89,20 @@ namespace MyVerseXRSDK
         #region 消息注册与接收
         internal static void RegisterMessage(string messageType, MessageCallBack callBack, bool debugLog = true)
         {
-            m_Server.SubscribeMessage(messageType, callBack, debugLog);
+            m_Server?.SubscribeMessage(messageType, callBack, debugLog);
         }
 
         public static void CancelMessage(string messageType)
         {
-            m_Server.UnsubscribeMessage(messageType);
+            m_Server?.UnsubscribeMessage(messageType);
         }
         public static void SendMessage(string messageType, ByteString buffer, MessageCallBack callBack = null, bool debugLog = true)
         {
+            if (m_Server == null)
+            {
+                callBack?.Invoke(-1, null);
+                return;
+            }
             m_Server.SendMessage(messageType, buffer, callBack, debugLog);
         }
 

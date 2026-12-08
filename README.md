@@ -13,7 +13,7 @@ Window → Package Manager → 左上角 `+` → **Add package from git URL**（
 | 接入诉求 | Git URL / `Packages/manifest.json` 写法 | 如何更新 |
 |---|---|---|
 | **跟进 3.x 最新热修（不升 4.x）** | `https://github.com/lucas-hai/myverseXRSDK.git#release/3.x` | 在 Package Manager 选中本包点 **Update** |
-| **锁死指定 3.x 版本** | `https://github.com/lucas-hai/myverseXRSDK.git#v3.3.5` | 修改 `manifest.json` 中的 Tag 后保存 |
+| **锁死指定 3.x 版本** | `https://github.com/lucas-hai/myverseXRSDK.git#v3.3.6` | 修改 `manifest.json` 中的 Tag 后保存 |
 | **升级并跟进 4.x 最新版** | `https://github.com/lucas-hai/myverseXRSDK.git#main` | 在 Package Manager 选中本包点 **Update**（4.x API 与 3.x 不兼容） |
 
 `Packages/manifest.json` 示例（持续接收 3.x 热修）：
@@ -22,7 +22,7 @@ Window → Package Manager → 左上角 `+` → **Add package from git URL**（
 "com.myverse.xrsdk": "https://github.com/lucas-hai/myverseXRSDK.git#release/3.x"
 ```
 
-> **重要**：包仓默认分支 `main` 已切至 4.x。使用 3.x 的工程**请勿省略 `#release/3.x` 或 `#v3.3.5`**，否则点击 Update 会拉取 `main` 跨大版本升级。
+> **重要**：包仓默认分支 `main` 已切至 4.x。使用 3.x 的工程**请勿省略 `#release/3.x` 或 `#v3.3.6`**，否则点击 Update 会拉取 `main` 跨大版本升级。
 
 ### 依赖说明
 

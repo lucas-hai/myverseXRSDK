@@ -200,11 +200,28 @@ namespace MyVerseXRSDK.Editor
         {
             var env = m_EnvThisFrame;
             var snapshot = Target.workingCopy.Clone(); // 上传与落盘用同一份快照，防止回调期间被继续编辑
+            snapshot.id = snapshot.id?.Trim();
             // 捕获写入上下文：上传期间 UI 已冻结，但 Inspector 可能被关闭/切换选中对象，
             // 回调不能再依赖 Target 的编辑态
             var dataList = Target.dataList;
             bool isNewEntry = Target.isNewEntry;
             int editingIndex = Target.editingIndex;
+
+            if (env == SdkEnvironment.Offline && string.IsNullOrEmpty(snapshot.id))
+            {
+                EditorUtility.DisplayDialog("无法保存", "离线环境新建条目需填写 id（宽x长小写，如 6x12）。", "确定");
+                return;
+            }
+            if (!RegionDataMigration.ValidateEntry(snapshot, out string entryError))
+            {
+                EditorUtility.DisplayDialog("无法保存", entryError, "确定");
+                return;
+            }
+            if (HasDuplicateIdInSet(dataList, env, snapshot.id, isNewEntry ? -1 : editingIndex))
+            {
+                EditorUtility.DisplayDialog("无法保存", $"{SdkAuthStore.EnvDisplayName(env)}已存在 id 为 {snapshot.id} 的条目。", "确定");
+                return;
+            }
 
             if (env == SdkEnvironment.Offline)
             {
@@ -245,26 +262,29 @@ namespace MyVerseXRSDK.Editor
                 });
         }
 
-        // 离线保存：无上传门禁。新建需手填 id（非空 + 组内唯一）；组签名恒空（离线无封签语义）
+        // 离线保存：无上传门禁。数值与重名校验已在 SaveWorkingCopy 统一拦截；组签名恒空（离线无封签语义）
         private void SaveOffline(LocalRegionDataList dataList, LocalRegionData snapshot, bool isNewEntry, int editingIndex)
         {
-            snapshot.id = snapshot.id?.Trim();
-            if (string.IsNullOrEmpty(snapshot.id))
-            {
-                EditorUtility.DisplayDialog("无法保存", "离线环境新建条目需填写 id（宽x长小写，如 6x12）。", "确定");
-                return;
-            }
-            if (isNewEntry && dataList.ContainsId(SdkEnvironment.Offline, snapshot.id))
-            {
-                EditorUtility.DisplayDialog("无法保存", $"离线环境已存在 id 为 {snapshot.id} 的条目。", "确定");
-                return;
-            }
             bool saved = WriteEntry(dataList, SdkEnvironment.Offline, snapshot, isNewEntry, editingIndex);
             if (saved)
             {
                 EndEditingState();
                 EditorUtility.DisplayDialog("已本地保存", $"地块 {snapshot.id} 已保存到本地（离线环境，未上传、无封签）。", "确定");
             }
+        }
+
+        private static bool HasDuplicateIdInSet(LocalRegionDataList dataList, SdkEnvironment env, string id, int ignoreIndex)
+        {
+            var set = dataList != null ? dataList.GetSet(env) : null;
+            if (set == null || string.IsNullOrEmpty(id)) return false;
+            for (int i = 0; i < set.entries.Count; i++)
+            {
+                if (i == ignoreIndex) continue;
+                var item = set.entries[i];
+                if (item != null && string.Equals(item.id?.Trim(), id, System.StringComparison.Ordinal))
+                    return true;
+            }
+            return false;
         }
 
         // 写入当前环境组并维护封签（RegionDataSeal.Reseal 统一封签规则：离线恒空、其余重算）

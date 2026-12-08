@@ -1,5 +1,6 @@
 using System;
 using System.Collections;
+using System.Collections.Generic;
 using System.Text;
 using UnityEngine.Networking;
 
@@ -23,17 +24,50 @@ namespace MyVerseXRSDK
     /// </remarks>
     internal class UnityWebRequestHttpTransport : IHttpTransport
     {
+        private static readonly HashSet<UnityWebRequest> s_AllInFlight = new HashSet<UnityWebRequest>();
+        private readonly HashSet<UnityWebRequest> m_InstanceInFlight = new HashSet<UnityWebRequest>();
+
+        /// <summary>取消本传输实例上所有飞行中的请求（如握手超时或会话 Stop 时中止挂起的 WHIP POST）。</summary>
+        internal void CancelInFlight()
+        {
+            if (m_InstanceInFlight.Count == 0) return;
+            var snapshot = new List<UnityWebRequest>(m_InstanceInFlight);
+            m_InstanceInFlight.Clear();
+            for (int i = 0; i < snapshot.Count; i++)
+            {
+                var req = snapshot[i];
+                if (req == null) continue;
+                s_AllInFlight.Remove(req);
+                try { req.Abort(); } catch { }
+                try { req.Dispose(); } catch { }
+            }
+        }
+
+        /// <summary>SDK 反初始化兜底：中止并释放全部飞行中的 WHIP 请求（包括后台 fire-and-forget 的 DELETE）。</summary>
+        internal static void AbortAllInFlight()
+        {
+            if (s_AllInFlight.Count == 0) return;
+            var snapshot = new List<UnityWebRequest>(s_AllInFlight);
+            s_AllInFlight.Clear();
+            for (int i = 0; i < snapshot.Count; i++)
+            {
+                var req = snapshot[i];
+                if (req == null) continue;
+                try { req.Abort(); } catch { }
+                try { req.Dispose(); } catch { }
+            }
+        }
+
         public IEnumerator Post(string url, string contentType, string body, int timeoutSec, Action<HttpResult> onDone)
         {
-            byte[] bytes = Encoding.UTF8.GetBytes(body ?? string.Empty);
-            // contentType 仅通过 UploadHandlerRaw 设置，避免 UnityWebRequest 部分版本双重 Content-Type 头
-            var upload = new UploadHandlerRaw(bytes) { contentType = contentType };
+            // 注意：不在同步入口提前分配 UploadHandlerRaw 原生内存；放到协程步进内创建，确保未启动或被 StopCoroutine 时零泄漏
             return SendRequest(
                 verb: UnityWebRequest.kHttpVerbPOST,
                 url: url,
-                uploadHandler: upload,
+                contentType: contentType,
+                body: body,
+                hasBody: true,
                 acceptHeader: contentType,  // WHIP 期望 response 也是 application/sdp
-                logExtra: $"bodyLen={bytes.Length} contentType={contentType}",
                 isSuccess: code => code >= 200 && code < 300,
                 timeoutSec: timeoutSec,
                 onDone: onDone);
@@ -45,9 +79,10 @@ namespace MyVerseXRSDK
             return SendRequest(
                 verb: UnityWebRequest.kHttpVerbDELETE,
                 url: url,
-                uploadHandler: null,
+                contentType: null,
+                body: null,
+                hasBody: false,
                 acceptHeader: null,
-                logExtra: null,
                 isSuccess: code => code == 200 || code == 204 || code == 404,
                 timeoutSec: timeoutSec,
                 onDone: onDone);
@@ -57,28 +92,52 @@ namespace MyVerseXRSDK
         /// 公共 UnityWebRequest 协程：组装 → SendWebRequest → BuildResult → 按 isSuccess 决定 log 级别。
         /// POST / DELETE / 未来 PATCH / PUT 共享此方法。
         /// </summary>
-        private static IEnumerator SendRequest(
-            string verb, string url, UploadHandler uploadHandler, string acceptHeader,
-            string logExtra, Func<int, bool> isSuccess, int timeoutSec, Action<HttpResult> onDone)
+        private IEnumerator SendRequest(
+            string verb, string url, string contentType, string body, bool hasBody, string acceptHeader,
+            Func<int, bool> isSuccess, int timeoutSec, Action<HttpResult> onDone)
         {
-            using (var req = new UnityWebRequest(url, verb))
+            var req = new UnityWebRequest(url, verb);
+            string logExtra = null;
+            if (hasBody)
             {
-                if (uploadHandler != null) req.uploadHandler = uploadHandler;
-                req.downloadHandler = new DownloadHandlerBuffer();
-                if (!string.IsNullOrEmpty(acceptHeader)) req.SetRequestHeader("Accept", acceptHeader);
-                req.timeout = timeoutSec;
-                req.redirectLimit = 0;  // 不主动 follow 30x，由调用方判断状态码
+                byte[] bytes = Encoding.UTF8.GetBytes(body ?? string.Empty);
+                // contentType 仅通过 UploadHandlerRaw 设置，避免 UnityWebRequest 部分版本双重 Content-Type 头
+                req.uploadHandler = new UploadHandlerRaw(bytes) { contentType = contentType };
+                logExtra = $"bodyLen={bytes.Length} contentType={contentType}";
+            }
+            req.downloadHandler = new DownloadHandlerBuffer();
+            if (!string.IsNullOrEmpty(acceptHeader)) req.SetRequestHeader("Accept", acceptHeader);
+            req.timeout = timeoutSec;
+            req.redirectLimit = 0;  // 不主动 follow 30x，由调用方判断状态码
 
+            m_InstanceInFlight.Add(req);
+            s_AllInFlight.Add(req);
+            try
+            {
                 // 推流重连场景 HTTP 请求反复发送；开始/成功降为 Debug 减噪，失败到 Warning
                 MVXRSDKLog.Debug($"HTTP {verb} {url}{(logExtra != null ? " " + logExtra : "")} timeout={timeoutSec}s");
 
                 yield return req.SendWebRequest();
+
+                bool stillTracked = s_AllInFlight.Remove(req);
+                m_InstanceInFlight.Remove(req);
+                if (!stillTracked)
+                {
+                    // 等待期间已被 CancelInFlight / AbortAllInFlight 主动中止并释放
+                    yield break;
+                }
 
                 var result = BuildResult(req);
                 bool ok = isSuccess(result.StatusCode);
                 string msg = $"HTTP {verb} done: status={result.StatusCode} resultEnum={req.result} error={req.error} bodyLen={(result.Body?.Length ?? 0)} location={result.Location}";
                 if (ok) MVXRSDKLog.Debug(msg); else MVXRSDKLog.Warning(msg);
                 onDone?.Invoke(result);
+            }
+            finally
+            {
+                m_InstanceInFlight.Remove(req);
+                s_AllInFlight.Remove(req);
+                try { req.Dispose(); } catch { }
             }
         }
 

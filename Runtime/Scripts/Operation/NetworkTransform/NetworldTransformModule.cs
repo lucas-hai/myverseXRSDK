@@ -78,6 +78,8 @@ namespace MyVerseXRSDK
 
         // ====== 核心：单个 snapshot 落地到场景 ======
 
+        private const float VisibilityHysteresisMeters = 0.15f;
+
         private void ApplyToScene(RoleSnapshot snap, Transform parent)
         {
             // 显示距离：同房间虚影用外部可配距离（NetworkTransformManager.SameRoomDistance，默认 2m）；
@@ -86,25 +88,29 @@ namespace MyVerseXRSDK
                 ? NetworkTransformManager.SameRoomDistance
                 : MVXRSDKConfig.NORMAL_DISTANCE;
 
+            m_RoleMap.TryGetValue(snap.Id, out var roleGo);
+            bool alreadySpawned = roleGo != null;
+            float effectiveThreshold = alreadySpawned ? (displayDist + VisibilityHysteresisMeters) : displayDist;
+
             // Self 参考为空时退化为"全部认为较近"——避免 NRE，但同时记一条日志便于排查
             var selfRef = MVXRSDK.SelfTransform;
             bool isNear = true;
             if (selfRef != null)
             {
+                MVXRSDK.ResolvePoseInParentSpace(selfRef, parent, out Vector3 selfInParent, out _);
                 Vector2 posXZ = new Vector2(snap.Position.x, snap.Position.z);
-                Vector2 refXZ = new Vector2(selfRef.localPosition.x, selfRef.localPosition.z);
+                Vector2 refXZ = new Vector2(selfInParent.x, selfInParent.z);
                 float sqrDist = (posXZ - refXZ).sqrMagnitude;
-                isNear = sqrDist <= displayDist * displayDist;
+                isNear = sqrDist <= effectiveThreshold * effectiveThreshold;
             }
             else
             {
                 MVXRSDKLog.Warning("NetworldTransformModule.ApplyToScene: SelfTransform 未就绪，跳过距离判定");
             }
 
-            m_RoleMap.TryGetValue(snap.Id, out var roleGo);
-
             if (isNear)
             {
+                bool newlyAcquired = false;
                 if (roleGo == null)
                 {
                     roleGo = AcquireRole(snap.ModeId, parent);
@@ -114,9 +120,10 @@ namespace MyVerseXRSDK
                         return;
                     }
                     m_RoleMap[snap.Id] = roleGo;
+                    newlyAcquired = true;
                 }
                 if (!roleGo.activeSelf) roleGo.SetActive(true);
-                SyncRoleTransform(roleGo, snap.Position, snap.Rotation, displayDist);
+                SyncRoleTransform(roleGo, snap.Position, snap.Rotation, displayDist, snapImmediately: newlyAcquired);
             }
             else
             {
@@ -129,14 +136,22 @@ namespace MyVerseXRSDK
             }
         }
 
-        private static void SyncRoleTransform(GameObject roleGo, Vector3 position, Vector3 rotEulerAngles, float displayDistance)
+        private static void SyncRoleTransform(GameObject roleGo, Vector3 position, Vector3 rotEulerAngles, float displayDistance, bool snapImmediately)
         {
             var nwt = roleGo.GetComponent<NetworkTransform>();
             if (nwt == null) nwt = roleGo.AddComponent<NetworkTransform>();
             // 角色作为接收者：仅接受外部数据，不进行上报
             nwt.SetRole(NetworkTransform.MessageType.Receiver);
             nwt.SetDisplayDistance(displayDistance);  // 同房间/其他房间显示距离由上层决定
-            nwt.SmoothMove(position, rotEulerAngles);
+            if (snapImmediately)
+            {
+                // 首次出池或创建：直接吸附到目标出生点，防止从池内上一个角色的旧坐标滑行飞越场地
+                nwt.SnapTo(position, rotEulerAngles);
+            }
+            else
+            {
+                nwt.SmoothMove(position, rotEulerAngles);
+            }
         }
 
         private static GameObject AcquireRole(string modeId, Transform parent)

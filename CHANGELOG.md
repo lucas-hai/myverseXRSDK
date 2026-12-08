@@ -6,6 +6,25 @@
 
 ---
 
+## [3.3.6] - 2026-12-07
+
+### Fixed
+- **生命周期、网络排干与房间分配自愈加固**：
+  - 修复退出房间/退出应用前上报离线状态 `ReportDeviceOffline()` 被紧随的 `WebSocket.CloseAsync()` 清空 `sendQueue` 导致 100% 丢失的问题：关闭连接时保留队列尾部待发帧并在 `500ms` 窗口内优雅排干后再发 `Close` 控制帧；补充局域网 `ClientWebSocket` 绕过系统代理兼容、单帧 `16MB` 上限及 `SocketModule` 订阅快照重入保护与损坏 GZip 帧异常隔离。
+  - 修复 `UnInitMVXRSDK()` 未重置 `RoomModule` 内部状态导致二次 `InitMVXRSDK` 分配同房间 IP 永久卡死在 `Connecting` 或 `m_PollInFlight` 锁死的问题；轮询计时改用 `Time.unscaledDeltaTime`，新增 `Production` 模式冷启动本地 `localhost:8868` 未就绪时的后台周期发现自愈，并规范化 URL 斜杠与 `deviceId` 转义。
+  - 新增 `SubsystemRegistration` 静态复位钩子、`EnsureBootstrap` EditMode 自举绑定、初始化异常状态回滚与 `MVXRSDKManager.OnDestroy` 宿主销毁自愈，消除关闭 Domain Reload 或外部销毁宿主后的单例永久锁死；`HttpSystem` 追踪并在反初始化时主动 `Abort + Dispose` 飞行中的 `UnityWebRequest`；修复 `TransactionVerification` 在已验证通过或并发调用时丢失回调的问题。
+- **WebRTC 推流、音频线程安全与导播同 URL 续期热切修复**：
+  - 修复 `WebRTCSystem.Dispose()` 与音频线程 `AudioStreamFeeder.OnAudioFilterRead` 之间的原生 `AudioStreamTrack` 悬垂指针竞态（增加 `m_TrackGate` 互斥屏障）；显式销毁静音 `AudioClip` 消除原生内存泄漏，配置 `volume=1, priority=0, ignoreListenerPause=true` 防 FMOD 虚拟化挂起，监听 `AudioSettings.OnAudioConfigurationChanged` 自动同步采样率并恢复播放，支持 `1–8` 声道（5.1/7.1 环绕声）ITU 折叠下混。
+  - 修复已推流期间调用 `SendDirectorRequest(opts, camera)` 收到相同 WHIP URL `NotifyLive(start)` 续期时因幂等短路无法切换镜头的问题，支持不中断 WebRTC 会话无缝热切自动导演相机，并为未中选 pending 相机增加超时过期清理。
+  - 修复 `UnityWebRequestHttpTransport` 协程中断时的原生句柄泄漏、`WhipClient.Delete` 在 `Time.timeScale == 0` 下挂起、`PushStreamModule` 握手超时守卫抢跑、`WebRTCSystem` 视频停流恢复漏 `return false` 与 `>4096` 尺寸预检及 `AddTrack` 异常泄漏；`SdpMunger` 按 RFC 4566 规范将 `b=AS:` 置于 `m=video` 段 `c=` 行之后，并在 `ValidateVideoPayload` 中排除纯 `rtx/red/ulpfec` 负载；`RenderTextureStreamSource` 改为相位累加节流以在 72Hz/90Hz 下稳定输出 30fps。
+- **空间同步、多级 XR 坐标系、HUD、编辑器工具链与发版脚本防呆**：
+  - 修复 `SpaceObstaclesModule.Reconcile` 按数量比较三选一导致“同数量删旧增新”时旧障碍物残留、新障碍物漏创的问题；修复 `SpaceObstacles`、`NetworldTransformModule` 与 `NetworkTransform` 在多级 XR Rig（如 `XR Origin -> Camera Offset -> Main Camera`）下直接读取单层 `localPosition` 造成的坐标系错位。
+  - 修复 `NetworkTransform` 动态挂载后调用 `SetRole(Receiver)` 缺少组件初始化必抛 `NullReferenceException` 的问题；新增出池首次绑定 `SnapTo` 消除跨场滑行残影、增加 `0.28s` 移动转待机动画防抖与 `0.15m` 距离显隐迟滞带；`NetworkAnimation` 仅对非 `legacy/Loop` 剪辑克隆运行时副本，不篡改工程共享动画资产；`MonoSystem` 增加逐监听器异常隔离。
+  - 修复 `NetworkFailureHUD` 真机 Shader 剥离抛异常、URP 半透明失效与运行时 `Material` 泄漏，支持晚注册或热替换相机自动补显/迁移；`RegionDataSeal` 归一化 `-0.0f` 与 `+0.0f` 封签位模式，`SdkAuthStartup` 在批处理构建下保留自动迁移，`SdkAuthWindow` 改为惰性创建设置资产，地块编辑器与出包检查补充正有限尺寸与重复 ID 校验。
+  - 将 `Samples/StreamConfig.asset` 移入 `Samples/Demo/` 修复 UPM 导入示例后的引用丢失，修正 `MVXRSDKDemo` 仿真推流 URL；移除零引用的 `SharpZipLib` / `zlib.net` 冗余 DLL 与 `Documentation~/*.meta`；加固 `tools/publish-package.ps1` 默认推送 `release/3.x`、阻断 `3.x` 误推覆盖远端 `main`（`4.x`）并支持 `-VerifyOnly` 预检。
+
+---
+
 ## [3.3.5] - 2026-12-07
 
 ### Fixed

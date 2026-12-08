@@ -62,6 +62,8 @@ namespace MyVerseXRSDK
         // 在 Start 入口预检 fail-fast，给业务方明确错误码定位到 RT 尺寸问题
         private const int kMinVideoWidth = 145;
         private const int kMinVideoHeight = 49;
+        private const int kMaxVideoWidth = 4096;
+        private const int kMaxVideoHeight = 4096;
 
         public void Start(RenderTexture videoSource)
         {
@@ -71,13 +73,12 @@ namespace MyVerseXRSDK
                 return;
             }
 
-            // RT 尺寸预检：低于 webrtc 编码器最小值直接 fail-fast，不进入 native 调用
-            // 典型踩坑：Editor Game View 窗口拖得过小（cam.pixelWidth/Height < 145×49）
-            //         或 PICO XR 初始化异常 fallback 到非 XR 路径
-            if (videoSource.width < kMinVideoWidth || videoSource.height < kMinVideoHeight)
+            // RT 尺寸预检：越界时直接 fail-fast，不进入 native 调用
+            if (videoSource.width < kMinVideoWidth || videoSource.height < kMinVideoHeight ||
+                videoSource.width > kMaxVideoWidth || videoSource.height > kMaxVideoHeight)
             {
                 OnFailed?.Invoke(MVXRSDKErrorCode.InvalidStreamSourceSize,
-                    $"stream RT 尺寸 {videoSource.width}x{videoSource.height} 低于 webrtc 最小 {kMinVideoWidth}x{kMinVideoHeight}");
+                    $"stream RT 尺寸 {videoSource.width}x{videoSource.height} 超出 webrtc 支持范围 [{kMinVideoWidth}..{kMaxVideoWidth}]x[{kMinVideoHeight}..{kMaxVideoHeight}]");
                 return;
             }
 
@@ -108,6 +109,7 @@ namespace MyVerseXRSDK
             }
             catch (Exception ex)
             {
+                ReleasePartiallyInitializedHandles();
                 OnFailed?.Invoke(MVXRSDKErrorCode.WebRTCInitFailed, $"add track failed: {ex.Message}");
                 return;
             }
@@ -605,6 +607,7 @@ namespace MyVerseXRSDK
                     {
                         MVXRSDKLog.Warning($"WebRTCSystem: 检测到视频轨持续 {stallSec:F0}s 无数据发送（可能硬编异常），触发重建");
                         OnFailed?.Invoke(MVXRSDKErrorCode.ConnectionLost, $"video track stalled for {stallSec:F0}s");
+                        return false;
                     }
                 }
             }
@@ -662,6 +665,23 @@ namespace MyVerseXRSDK
                 MonoSystem.Stop_Coroutine(m_SetRemoteCo);
                 m_SetRemoteCo = null;
             }
+        }
+
+        private void ReleasePartiallyInitializedHandles()
+        {
+            if (m_PC != null)
+            {
+                m_PC.OnConnectionStateChange = null;
+                m_PC.OnIceConnectionChange = null;
+                m_PC.OnIceCandidate = null;
+                try { m_PC.Close(); } catch { }
+            }
+            try { m_VideoTrack?.Dispose(); } catch { }
+            try { m_AudioTrack?.Dispose(); } catch { }
+            try { m_PC?.Dispose(); } catch { }
+            m_VideoTrack = null;
+            m_AudioTrack = null;
+            m_PC = null;
         }
 
         public void Dispose()

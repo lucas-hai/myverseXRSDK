@@ -33,22 +33,22 @@ namespace MyVerseXRSDK
 
         public static void AddEventListener(string eventName, Action action)
         {
-            eventModule.AddEventListener(eventName, action);
+            eventModule?.AddEventListener(eventName, action);
         }
 
         public static void AddEventListener<T>(string eventName, Action<T> action)
         {
-            eventModule.AddEventListener<Action<T>>(eventName, action);
+            eventModule?.AddEventListener<Action<T>>(eventName, action);
         }
 
         public static void AddEventListener<T0, T1>(string eventName, Action<T0, T1> action)
         {
-            eventModule.AddEventListener(eventName, action);
+            eventModule?.AddEventListener(eventName, action);
         }
 
         public static void AddEventListener<T0, T1, T2>(string eventName, Action<T0, T1, T2> action)
         {
-            eventModule.AddEventListener(eventName, action);
+            eventModule?.AddEventListener(eventName, action);
         }
 
         #endregion
@@ -57,22 +57,22 @@ namespace MyVerseXRSDK
 
         public static void EventTrigger(string eventName)
         {
-            eventModule.EventTrigger(eventName);
+            eventModule?.EventTrigger(eventName);
         }
 
         public static void EventTrigger<T>(string eventName, T arg)
         {
-            eventModule.EventTrigger<T>(eventName, arg);
+            eventModule?.EventTrigger<T>(eventName, arg);
         }
 
         public static void EventTrigger<T0, T1>(string eventName, T0 arg0, T1 arg1)
         {
-            eventModule.EventTrigger(eventName, arg0, arg1);
+            eventModule?.EventTrigger(eventName, arg0, arg1);
         }
 
         public static void EventTrigger<T0, T1, T2>(string eventName, T0 arg0, T1 arg1, T2 arg2)
         {
-            eventModule.EventTrigger<T0, T1, T2>(eventName, arg0, arg1, arg2);
+            eventModule?.EventTrigger<T0, T1, T2>(eventName, arg0, arg1, arg2);
         }
 
         #endregion
@@ -81,22 +81,22 @@ namespace MyVerseXRSDK
 
         public static void RemoveEventListener(string eventName, Action action)
         {
-            eventModule.RemoveEventListener(eventName, action);
+            eventModule?.RemoveEventListener(eventName, action);
         }
 
         public static void RemoveEventListener<T>(string eventName, Action<T> action)
         {
-            eventModule.RemoveEventListener(eventName, action);
+            eventModule?.RemoveEventListener(eventName, action);
         }
 
         public static void RemoveEventListener<T0, T1>(string eventName, Action<T0, T1> action)
         {
-            eventModule.RemoveEventListener(eventName, action);
+            eventModule?.RemoveEventListener(eventName, action);
         }
 
         public static void RemoveEventListener<T0, T1, T2>(string eventName, Action<T0, T1, T2> action)
         {
-            eventModule.RemoveEventListener(eventName, action);
+            eventModule?.RemoveEventListener(eventName, action);
         }
 
         #endregion
@@ -105,13 +105,13 @@ namespace MyVerseXRSDK
 
         public static void RemoveEvent(string eventName)
         {
-            eventModule.RemoveEvent(eventName);
+            eventModule?.RemoveEvent(eventName);
         }
 
         /// <summary>清空事件中心</summary>
         public static void Clear()
         {
-            eventModule.Clear();
+            eventModule?.Clear();
         }
 
         #endregion

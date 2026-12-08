@@ -128,6 +128,42 @@ namespace MyVerseXRSDK
             return true;
         }
 
+        /// <summary>
+        /// 导播同 URL 续期专用：在不中断当前 WebRTC 推流会话的前提下，将旧源热切换为新的导演相机源。
+        /// </summary>
+        internal static bool ReplaceActiveSource(IStreamSource newSource, bool disposePrevious)
+        {
+            if (!s_Initialized || newSource == null)
+            {
+                TryDisposeRejected(newSource);
+                return false;
+            }
+            if (ReferenceEquals(newSource, s_Current))
+            {
+                return true;
+            }
+            if (EnsureInternalRT() == null)
+            {
+                TryDisposeRejected(newSource);
+                return false;
+            }
+
+            if (s_Current != null)
+            {
+                try { s_Current.Detach(); }
+                catch (Exception ex) { MVXRSDKLog.Warning($"TextureProviderSystem: 热切源 Detach 异常 {ex.Message}"); }
+                if (disposePrevious)
+                {
+                    try { s_Current.Dispose(); }
+                    catch (Exception ex) { MVXRSDKLog.Warning($"TextureProviderSystem: 热切源 Dispose 旧源异常 {ex.Message}"); }
+                }
+            }
+            s_Current = newSource;
+            s_Current.Attach(s_InternalRT);
+            MVXRSDKLog.Info($"TextureProviderSystem: 导播续期热切画面源成功 → {s_Current.DisplayName}");
+            return true;
+        }
+
         /// <summary>统一释放被拒绝的 newSource，避免业务方"new + 传参 + 没保存引用"导致泄漏。</summary>
         private static void TryDisposeRejected(IStreamSource rejected)
         {
@@ -213,10 +249,13 @@ namespace MyVerseXRSDK
         {
             if (s_InternalRT == null) return;
             s_InternalRT.Release();
-            if (Application.isPlaying)
-                UnityEngine.Object.Destroy(s_InternalRT);
-            else
-                UnityEngine.Object.DestroyImmediate(s_InternalRT);
+            if (!MVXRSDK.IsInHostOnDestroy)
+            {
+                if (Application.isPlaying)
+                    UnityEngine.Object.Destroy(s_InternalRT);
+                else
+                    UnityEngine.Object.DestroyImmediate(s_InternalRT);
+            }
             s_InternalRT = null;
         }
     }

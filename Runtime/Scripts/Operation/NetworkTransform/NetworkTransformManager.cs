@@ -21,6 +21,7 @@ namespace MyVerseXRSDK
         public static void InitSDK()
         {
             if (s_Initialized) return;
+            if (s_Module == null || s_Store == null) Start();
             AddEvent();
             s_Module.InitSDK();
             s_Initialized = true;

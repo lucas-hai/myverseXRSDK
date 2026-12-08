@@ -1,6 +1,6 @@
 # MVXRSDK API 参考手册
 
-> 适用版本 **2.0.1** ｜ 命名空间 `MyVerseXRSDK` ｜ 包名 `com.myverse.xrsdk`  
+> 适用版本 **3.3.6** ｜ 命名空间 `MyVerseXRSDK` ｜ 包名 `com.myverse.xrsdk`  
 > 唯一对外入口是静态门面 `MVXRSDK`，所有对外 API 均为其 `public static` 成员。功能说明、使用流程与最佳实践见 [开发指南](index.md)。
 
 ---
@@ -517,14 +517,14 @@ public static void PushGameAudioPcm(float[] pcm, int sampleRate, int channels)
 |---|---|---|
 | `pcm` | `float[]` | PCM 采样数据，不能为 `null` |
 | `sampleRate` | `int` | 采样率，区间 8000–192000 Hz |
-| `channels` | `int` | 通道数，仅 1（mono）或 2（stereo） |
+| `channels` | `int` | 通道数，支持 1–8 声道（mono / stereo / quad / 5.1 / 7.1 环绕声） |
 
 - **返回值**：无。
 - **异常**：`ArgumentException`（参数校验在 facade 的 `ValidatePcmArgs`，`MVXRSDK.Stream.cs:88-98`）：
   - `pcm == null` → "pcm 不能为空"（paramName `pcm`）。
   - `sampleRate < 8000 || > 192000` → "不支持的采样率…（仅 8000–192000）"（paramName `sampleRate`）。
-  - `channels != 1 && != 2` → "不支持的通道数…（仅 mono=1 / stereo=2）"（paramName `channels`）。
-- **约束/默认值**：与设备输出率一致时直通零重采样，否则 SDK 线性重采样；stereo 内部自动平均成 mono（`MVXRSDK.Stream.cs:78-79`）。SDK 未初始化时静默返回不抛错（`StreamManager.cs:307-309`）。
+  - `channels < 1 || > 8` → "不支持的通道数…（仅支持 1–8 声道）"（paramName `channels`）。
+- **约束/默认值**：与设备输出率一致时直通零重采样，否则 SDK 线性重采样；多声道（含立体声、5.1/7.1 环绕声）内部自动按 ITU 系数下混成 mono（跳过 LFE 低音炮声道）。SDK 未初始化时静默返回不抛错。
 - **备注**：实测设备采样率 PICO 4U 输出常见 24000，语音 SDK 常见 16000（`MVXRSDK.Stream.cs:93` 注释）。
 
 ```csharp

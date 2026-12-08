@@ -75,14 +75,17 @@ namespace MyVerseXRSDK
             // 业务侧可能在推流期间销毁了 RT；保护性检查避免 NullRef
             if (m_External == null || m_Target == null) return;
 
-            // 帧率节流：按 StreamConfig.Active.Fps 限速。PICO 主循环 90Hz、推流 30fps 时
-            // 每 3 帧 Blit 一次，减少 GPU + 编码器负担。fps<=0 表示不节流。
+            // 帧率节流：相位累加步进。在 72Hz/90Hz 主循环下稳定命中 30fps 目标帧率，
+            // 避免 now + interval 累积帧尾相位偏差把 30fps 压低到 24fps；落后超过 1 帧时钳位防追帧连发。
             int fps = StreamConfig.Active.Fps;
             if (fps > 0)
             {
+                double interval = 1.0 / fps;
                 double now = Time.unscaledTimeAsDouble;
                 if (now < m_NextBlitTimeUnscaled) return;
-                m_NextBlitTimeUnscaled = now + 1.0 / fps;
+                m_NextBlitTimeUnscaled = (now - m_NextBlitTimeUnscaled > interval)
+                    ? now + interval
+                    : m_NextBlitTimeUnscaled + interval;
             }
 
             Graphics.Blit(m_External, m_Target);

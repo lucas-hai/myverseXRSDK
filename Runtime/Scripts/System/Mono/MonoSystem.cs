@@ -20,8 +20,16 @@ namespace MyVerseXRSDK
 
         private void Awake()
         {
-            // Unity 在 AddComponent 立即调 Awake；MVXRSDK.EnsureBootstrap 完成那一刻 instance 就绑好了
-            if (instance == null) instance = this;
+            // Unity PlayMode 在 AddComponent 时立即调 Awake；EditMode 下由 EnsureBootstrap 显式调用 BindInstance
+            BindInstance(this);
+        }
+
+        internal static void BindInstance(MonoSystem host)
+        {
+            if (instance == null && host != null)
+            {
+                instance = host;
+            }
         }
 
         private void OnDestroy()
@@ -39,7 +47,27 @@ namespace MyVerseXRSDK
         {
             if (instance == null) return;
             instance.StopAllCoroutines();
+            foreach (List<Coroutine> list in instance.coroutineDic.Values)
+            {
+                list.Clear();
+                poolModule.PushObject(list);
+            }
             instance.coroutineDic.Clear();
+        }
+
+        /// <summary>Domain Reload 关闭时进入新一轮 PlayMode 的彻底清理钩子。</summary>
+        internal static void ClearAllForDomainReset()
+        {
+            if (instance != null)
+            {
+                instance.StopAllCoroutines();
+                instance.updateEvent = null;
+                instance.lateUpdateEvent = null;
+                instance.fixedUpdateEvent = null;
+                instance.coroutineDic.Clear();
+                instance = null;
+            }
+            poolModule = new ObjectPoolModule();
         }
 
         #region 生命周期函数
@@ -49,51 +77,71 @@ namespace MyVerseXRSDK
 
         public static void AddUpdateListener(Action action)
         {
-            if (instance == null) return;
+            if (instance == null || action == null) return;
             instance.updateEvent += action;
         }
 
         public static void RemoveUpdateListener(Action action)
         {
-            if (instance == null) return;
+            if (instance == null || action == null) return;
             instance.updateEvent -= action;
         }
 
         public static void AddLateUpdateListener(Action action)
         {
-            if (instance == null) return;
+            if (instance == null || action == null) return;
             instance.lateUpdateEvent += action;
         }
 
         public static void RemoveLateUpdateListener(Action action)
         {
-            if (instance == null) return;
+            if (instance == null || action == null) return;
             instance.lateUpdateEvent -= action;
         }
 
         public static void AddFixedUpdateListener(Action action)
         {
-            if (instance == null) return;
+            if (instance == null || action == null) return;
             instance.fixedUpdateEvent += action;
         }
 
         public static void RemoveFixedUpdateListener(Action action)
         {
-            if (instance == null) return;
+            if (instance == null || action == null) return;
             instance.fixedUpdateEvent -= action;
+        }
+
+        // MulticastDelegate 自身不可变（快照安全），按调用列表逐项异常隔离，防止单个监听器异常阻断同帧后续模块
+        private static void InvokeIsolated(Action multicast, string phaseName)
+        {
+            if (multicast == null) return;
+            var invocationList = multicast.GetInvocationList();
+            for (int i = 0; i < invocationList.Length; i++)
+            {
+                try
+                {
+                    ((Action)invocationList[i]).Invoke();
+                }
+                catch (Exception ex)
+                {
+                    MVXRSDKLog.Error($"MonoSystem.{phaseName} 监听器异常: {ex}");
+                }
+            }
         }
 
         private void Update()
         {
-            updateEvent?.Invoke();
+            InvokeIsolated(updateEvent, nameof(Update));
         }
+
         private void LateUpdate()
         {
-            lateUpdateEvent?.Invoke();
+            InvokeIsolated(lateUpdateEvent, nameof(LateUpdate));
         }
+
         private void FixedUpdate()
         {
-            fixedUpdateEvent?.Invoke();
+            InvokeIsolated(fixedUpdateEvent, nameof(FixedUpdate));
         }
 
         #endregion

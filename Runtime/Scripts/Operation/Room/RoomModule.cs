@@ -35,10 +35,18 @@ namespace MyVerseXRSDK
 
 
 
-        private float intvalTime = 1;
+        private const float DirectoryRetryIntervalSec = 3f;
+
+        private float intvalTime = 1f;
         private float currTime;
+        private float m_DirectoryRetryTimer;
         private string curIP;
         private bool m_PollInFlight;
+        private bool m_DiscoveryInFlight;
+        private bool m_NeedDirectoryDiscovery;
+        private string m_DirectoryConfigUrl;
+        private Action<string> m_OnDirectoryDiscovered;
+        private int m_SessionGen;
         private readonly Func<bool> m_CanSelfHeal;
         public string RoomId { get; private set; }
         private string deviceId;
@@ -57,9 +65,38 @@ namespace MyVerseXRSDK
         /// SDK初始化接口，获取设备IP地址
         /// </summary>
         private string deviceApiUrl;
+
+        /// <summary>反初始化时彻底清理跨会话状态，递增代次以作废飞行中的旧 HTTP 回调。</summary>
+        internal void Reset()
+        {
+            m_SessionGen++;
+            currTime = 0f;
+            m_DirectoryRetryTimer = 0f;
+            curIP = null;
+            m_PollInFlight = false;
+            m_DiscoveryInFlight = false;
+            m_NeedDirectoryDiscovery = false;
+            m_DirectoryConfigUrl = null;
+            m_OnDirectoryDiscovered = null;
+            RoomId = null;
+            deviceId = null;
+            baseUrl = null;
+            serverIp = null;
+            deviceApiUrl = null;
+        }
+
         public void SetDeviceId(string deviceId)
         {
             this.deviceId = deviceId;
+        }
+
+        internal static string BuildDeviceApiUrl(string controlServerAddress, string devId)
+        {
+            if (string.IsNullOrWhiteSpace(controlServerAddress)) return string.Empty;
+            string cleanBase = controlServerAddress.Trim().TrimEnd('/');
+            string relativePath = MVXRSDKConfig.API_DEVEICE_URL.TrimStart('/');
+            string escapedDeviceId = Uri.EscapeDataString(devId ?? string.Empty);
+            return $"{cleanBase}/{relativePath}{escapedDeviceId}";
         }
 
         /// <summary>
@@ -69,18 +106,27 @@ namespace MyVerseXRSDK
         /// </summary>
         public void SetControlServerDirect(string controlServerAddress)
         {
-            serverIp = controlServerAddress; //string.Format("http://{0}:7015", controlServerAddress);
-            deviceApiUrl = string.Format("{0}/{1}{2}", serverIp, MVXRSDKConfig.API_DEVEICE_URL, deviceId);
+            m_NeedDirectoryDiscovery = false;
+            m_DiscoveryInFlight = false;
+            serverIp = controlServerAddress?.Trim().TrimEnd('/');
+            deviceApiUrl = BuildDeviceApiUrl(serverIp, deviceId);
+            // 首帧立即发起首次轮询，无需空等 1s
+            currTime = intvalTime;
             MVXRSDKLog.Debug($"WsDirect 模式：中控地址={serverIp}，轮询地址={deviceApiUrl}");
         }
 
 
 
-        public void RequestIpAddress(string ip, string port, Action<bool, string> cb)
+        public void RequestIpAddress(string ip, string port, Action<bool, string> cb, Action<string> onBackgroundDiscovered = null)
         {
-            // 实现获取IP地址的逻辑 
-            string ipConfig = string.Format("{0}{1}", ip, port);
-
+            int gen = ++m_SessionGen;
+            string cleanHost = (ip ?? string.Empty).Trim().TrimEnd('/');
+            string cleanPath = (port ?? string.Empty).Trim().TrimStart('/');
+            string ipConfig = string.IsNullOrEmpty(cleanHost) ? string.Empty : $"{cleanHost}/{cleanPath}";
+            m_DirectoryConfigUrl = ipConfig;
+            m_OnDirectoryDiscovered = onBackgroundDiscovered;
+            m_NeedDirectoryDiscovery = false;
+            m_DiscoveryInFlight = true;
 
             HttpSystem.SendData(ipConfig, OnResponseGetIpConfig, requestType: HttpRequestType.POST);
 
@@ -88,51 +134,109 @@ namespace MyVerseXRSDK
 
             void OnResponseGetIpConfig(HttpCallBackArgs args)
             {
-                if (args.HasError)
+                if (gen != m_SessionGen) return;
+                m_DiscoveryInFlight = false;
+
+                if (!TryApplyDirectoryResponse(args, out string resolvedBaseUrl))
                 {
-                    MVXRSDKLog.Warning($"初始化SDK失败，网络错误");
+                    // 头显冷启动时本地中控服务（localhost:8868）可能晚于游戏启动：
+                    // 首次失败按既有契约回报 cb(false, "")，同时开启后台周期重试发现以自动自愈上线
+                    m_NeedDirectoryDiscovery = true;
+                    m_DirectoryRetryTimer = 0f;
                     cb?.Invoke(false, string.Empty);
                     return;
                 }
 
-                IpConfigResponse resp = null;
-                try { resp = JsonConvert.DeserializeObject<IpConfigResponse>(args.Value); }
-                catch (Exception ex) { MVXRSDKLog.Warning($"IpConfig 响应解析异常: {ex.Message}"); }
-
-                if (resp == null || resp.Data == null)
-                {
-                    MVXRSDKLog.Warning("初始化SDK失败，响应解析失败");
-                    cb?.Invoke(false, string.Empty);
-                    return;
-                }
-
-                if (resp.Code != 0)
-                {
-                    MVXRSDKLog.Warning($"初始化SDK失败,错误码：{resp.Code}");
-                    cb?.Invoke(false, string.Empty);
-                    return;
-                }
-
-                baseUrl = resp.Data.BaseUrl;
-                serverIp = resp.Data.ServeIp;
-                MVXRSDKLog.Debug($"中控地址：{serverIp}，总控地址：{baseUrl}");
-                deviceApiUrl = string.Format("{0}/{1}{2}", serverIp, MVXRSDKConfig.API_DEVEICE_URL, deviceId);
-                cb?.Invoke(true, baseUrl);
+                cb?.Invoke(true, resolvedBaseUrl);
                 MVXRSDKLog.Debug($"设备ID：{deviceId},初始化SDK成功");
             }
-
         }
 
+        private bool TryApplyDirectoryResponse(HttpCallBackArgs args, out string resolvedBaseUrl)
+        {
+            resolvedBaseUrl = string.Empty;
+            if (args.HasError)
+            {
+                MVXRSDKLog.Warning("初始化SDK失败，网络错误");
+                return false;
+            }
+
+            IpConfigResponse resp = null;
+            try { resp = JsonConvert.DeserializeObject<IpConfigResponse>(args.Value); }
+            catch (Exception ex) { MVXRSDKLog.Warning($"IpConfig 响应解析异常: {ex.Message}"); }
+
+            if (resp == null || resp.Data == null)
+            {
+                MVXRSDKLog.Warning("初始化SDK失败，响应解析失败");
+                return false;
+            }
+
+            if (resp.Code != 0)
+            {
+                MVXRSDKLog.Warning($"初始化SDK失败,错误码：{resp.Code}");
+                return false;
+            }
+
+            if (string.IsNullOrWhiteSpace(resp.Data.ServeIp))
+            {
+                MVXRSDKLog.Warning("初始化SDK失败，中控地址 serveIp 为空");
+                return false;
+            }
+
+            baseUrl = resp.Data.BaseUrl;
+            serverIp = resp.Data.ServeIp.Trim().TrimEnd('/');
+            MVXRSDKLog.Debug($"中控地址：{serverIp}，总控地址：{baseUrl}");
+            deviceApiUrl = BuildDeviceApiUrl(serverIp, deviceId);
+            m_NeedDirectoryDiscovery = false;
+            currTime = intvalTime;
+            resolvedBaseUrl = baseUrl;
+            return true;
+        }
 
         public void Update()
         {
-            if (string.IsNullOrEmpty(deviceApiUrl) || m_PollInFlight) return;
-            currTime += Time.deltaTime;
+            float dt = Time.unscaledDeltaTime;
+
+            if (string.IsNullOrEmpty(deviceApiUrl))
+            {
+                if (!m_NeedDirectoryDiscovery || m_DiscoveryInFlight || string.IsNullOrEmpty(m_DirectoryConfigUrl)) return;
+                m_DirectoryRetryTimer += dt;
+                if (m_DirectoryRetryTimer < DirectoryRetryIntervalSec) return;
+                m_DirectoryRetryTimer = 0f;
+                m_DiscoveryInFlight = true;
+                int gen = m_SessionGen;
+                HttpSystem.SendData(
+                    m_DirectoryConfigUrl,
+                    args =>
+                    {
+                        if (gen != m_SessionGen) return;
+                        m_DiscoveryInFlight = false;
+                        if (TryApplyDirectoryResponse(args, out string discoveredBaseUrl))
+                        {
+                            MVXRSDKLog.Info($"本地中控配置延迟发现成功：{serverIp}");
+                            m_OnDirectoryDiscovered?.Invoke(discoveredBaseUrl);
+                        }
+                    },
+                    requestType: HttpRequestType.POST,
+                    isLog: false);
+                return;
+            }
+
+            if (m_PollInFlight) return;
+            currTime += dt;
             if (currTime >= intvalTime)
             {
-                currTime = 0;
+                currTime = 0f;
                 m_PollInFlight = true;
-                HttpSystem.SendData(deviceApiUrl, OnResponse, isLog: false);
+                int gen = m_SessionGen;
+                HttpSystem.SendData(
+                    deviceApiUrl,
+                    args =>
+                    {
+                        if (gen != m_SessionGen) return;
+                        OnResponse(args);
+                    },
+                    isLog: false);
             }
         }
 

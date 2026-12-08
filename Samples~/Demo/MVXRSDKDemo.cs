@@ -20,7 +20,7 @@ using UnityEngine;
 /// 10. Editor Debug：Debug_SimulateNotifyLive 在 Editor 内绕过 WS 仿真推流通知（Offline / WsDirect 都能跑）
 /// 11. 同房间虚影同步：SetSyncSameRoomAvatar 开关，按键切换是否同步同房间其他玩家虚影（默认关）
 /// 12. 区域地块显隐：本地注入 RegionInfoPush（GameInfo.ShowFloor）模拟服务端推送，按 F 切显隐；
-///     地块自发光可视物挂在已注册 XR 偏移节点下，id=宽x长 命中 Resources/MVXRSDK/LocalRegionData 才显示
+///     地块自发光可视物以独立常驻根对象（DontDestroyOnLoad）显示在区域对齐世界位姿，id=宽x长 命中 Resources/MVXRSDK/LocalRegionData 才显示
 ///
 /// 挂法：同 GameObject 上同时挂本组件 + <see cref="MVXRStreamRig"/>。
 /// Inspector 字段：xrOffsetNode / selfNode / rootNodes 拖入场景对应节点；
@@ -42,10 +42,10 @@ public sealed class MVXRSDKDemo : MonoBehaviour
              "v2 入参校验：不可空、不可超 64 字符、不含 ' ' '/' '?' '#'。")]
     public string deviceId = "DEMO-DEVICE-001";
 
-    [Tooltip("中控服地址（WsDirect 模式必填，例如 http://192.168.1.50:7015）。\n" +
+    [Tooltip("中控服地址（WsDirect 模式必填，例如 http://127.0.0.1:7015）。\n" +
              "传的是中控服地址，不是房间服 WS 地址——房间 WS 地址仍由中控轮询响应分配。\n" +
              "Production 模式忽略此字段。")]
-    public string controlServerAddress = "http://192.168.1.50:7015";
+    public string controlServerAddress = "http://127.0.0.1:7015";
 
     [Tooltip("勾选则 Start 自动 Init；否则手动按 I 键 / ContextMenu Init。")]
     public bool initOnStart = true;
@@ -121,6 +121,9 @@ public sealed class MVXRSDKDemo : MonoBehaviour
     [Tooltip("录制文件名（DirectorRequestOptions.FileName，不含扩展名），仅 directorRecord=true 时有意义。")]
     public string directorFileName = string.Empty;
 
+    [Tooltip("Editor Debug 仿真 NotifyLive(start) 使用的完整 WHIP 地址（需 http:// 或 https://）。")]
+    public string simulateWhipUrl = "http://127.0.0.1:8889/live/whip";
+
     [Header("同房间虚影同步（按 M 切换）")]
     [Tooltip("是否同步同房间（本房间）其他玩家虚影。默认 false（不同步）。\n" +
              "Start 时应用此初始值；运行时按 M 键切换。对应 MVXRSDK.SetSyncSameRoomAvatar / IsSyncSameRoomAvatar。")]
@@ -138,7 +141,7 @@ public sealed class MVXRSDKDemo : MonoBehaviour
     [Header("区域地块显隐（本地注入模拟服务端推送；按 F 切显隐 / ContextMenu）")]
     [Tooltip("地块 id = 宽x长 取整绝对值。默认 6/6 → id \"6x6\"，必须与 Resources/MVXRSDK/LocalRegionData.asset 里的条目匹配才会显示。\n" +
              "连服模式(WsDirect/Production)下这是本地注入模拟——服务端下一次真实推送会覆盖它；要稳定本地验证可把 initMode 设 Offline。\n" +
-             "地块可视物挂在已注册的 XR 偏移节点下（未注册则不显示）。")]
+             "地块可视物为独立常驻根对象（DontDestroyOnLoad），按区域对齐世界位姿显示。")]
     public float regionLen = 6f;
     public float regionWidth = 6f;
 
@@ -204,12 +207,14 @@ public sealed class MVXRSDKDemo : MonoBehaviour
 
         // 订阅 SDK 事件（必须配对 OnDestroy 反订阅，否则 UnInit + 再 Init 会重复触发回调）
         MVXRSDK.OnTransactionVerification += OnTransactionVerification;
+        MVXRSDK.OnPushStreamStarting      += OnPushStreamStarting;
         MVXRSDK.OnPushStreamStarted       += OnPushStreamStarted;
         MVXRSDK.OnPushStreamStopped       += OnPushStreamStopped;
         MVXRSDK.OnPushStreamFailed        += OnPushStreamFailed;
         MVXRSDK.OnPushStreamStats         += OnPushStreamStats;
         MVXRSDK.OnRecordResult            += OnRecordResult;
         MVXRSDK.OnDirectorSelected        += OnDirectorSelected;
+        MVXRSDK.OnDirectorRequestResult   += OnDirectorRequestResult;
         MVXRSDK.OnError                   += OnError;
 
         // v3：Rig 不再暴露画面事件（OnSwitched/OnRestored/Ready 已移除）
@@ -224,12 +229,14 @@ public sealed class MVXRSDKDemo : MonoBehaviour
     {
         // 反订阅 SDK 事件
         MVXRSDK.OnTransactionVerification -= OnTransactionVerification;
+        MVXRSDK.OnPushStreamStarting      -= OnPushStreamStarting;
         MVXRSDK.OnPushStreamStarted       -= OnPushStreamStarted;
         MVXRSDK.OnPushStreamStopped       -= OnPushStreamStopped;
         MVXRSDK.OnPushStreamFailed        -= OnPushStreamFailed;
         MVXRSDK.OnPushStreamStats         -= OnPushStreamStats;
         MVXRSDK.OnRecordResult            -= OnRecordResult;
         MVXRSDK.OnDirectorSelected        -= OnDirectorSelected;
+        MVXRSDK.OnDirectorRequestResult   -= OnDirectorRequestResult;
         MVXRSDK.OnError                   -= OnError;
 
         // v3：Rig 不再暴露画面事件，无需反订阅
@@ -408,7 +415,17 @@ public sealed class MVXRSDKDemo : MonoBehaviour
         Debug.Log($"[MVXRSDKDemo] OnDirectorSelected deviceId={deviceId} isPrimary={isPrimary} slot={slot} duration={durationSec}s");
     }
 
+    private void OnDirectorRequestResult(bool accepted)
+    {
+        Debug.Log($"[MVXRSDKDemo] OnDirectorRequestResult accepted={accepted}");
+    }
+
     // ============================== 推流状态事件 ==============================
+
+    private void OnPushStreamStarting(string streamServerUrl)
+    {
+        Debug.Log($"[MVXRSDKDemo] >>> OnPushStreamStarting url={streamServerUrl}");
+    }
 
     private void OnPushStreamStarted(string streamServerIp)
     {
@@ -450,9 +467,10 @@ public sealed class MVXRSDKDemo : MonoBehaviour
     /// <summary>仿真服务端 NotifyLive，绕过 WS，Editor / Offline 模式专用。</summary>
     public void DoSimulateLive(bool start)
     {
-        // Editor 内最快验证推流链路：无需 WS 真实推送
-        MVXRSDK.Debug_SimulateNotifyLive(start ? "127.0.0.1" : "", start);
-        Debug.Log($"[MVXRSDKDemo] Debug_SimulateNotifyLive(start={start}) 已触发");
+        // Editor 内最快验证推流链路：无需 WS 真实推送（注意需传完整 http/https WHIP URL）
+        string targetUrl = start ? simulateWhipUrl : string.Empty;
+        MVXRSDK.Debug_SimulateNotifyLive(targetUrl, start);
+        Debug.Log($"[MVXRSDKDemo] Debug_SimulateNotifyLive(start={start}, url={targetUrl}) 已触发");
     }
 
     // ============================== 节点热替换演示 ==============================

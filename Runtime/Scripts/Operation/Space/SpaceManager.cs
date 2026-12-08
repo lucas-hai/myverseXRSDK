@@ -25,6 +25,7 @@ namespace MyVerseXRSDK
         public static void InitSDK()
         {
             if (s_Initialized) return;
+            if (m_Store == null || m_SpaceObstacles == null || m_SpatialAlternation == null || m_RegionTile == null) Start();
             AddEvent();
             m_SpaceObstacles.InitSDK();
             m_SpatialAlternation.InitSDK();

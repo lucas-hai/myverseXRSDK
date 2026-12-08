@@ -11,23 +11,35 @@ namespace MyVerseXRSDK
         // 角色类型：上报者 / 接收者
         // 约束：上报者不接受数据，接收者不上报数据
 
+        private const float MoveToIdleDebounceSec = 0.28f;
+        private const float VisibilityHysteresisMeters = 0.15f;
+
         private NetworkAnimation anim;
         private Renderer meshRenderer;
+        private float _moveAnimHoldUntil;
 
         void Awake()
         {
-
             if (messageType == MessageType.Receiver)
+            {
+                EnsureReceiverComponents();
+            }
+        }
+
+        private void EnsureReceiverComponents()
+        {
+            if (anim == null)
             {
                 anim = GetComponent<NetworkAnimation>();
                 if (anim == null)
                 {
                     anim = gameObject.AddComponent<NetworkAnimation>();
                 }
-
+            }
+            if (meshRenderer == null)
+            {
                 meshRenderer = GetComponentInChildren<Renderer>(true);
             }
-
         }
 
 
@@ -79,7 +91,10 @@ namespace MyVerseXRSDK
         {
             // 仅接收者执行插值；上报者不处理外部数据
             if (messageType == MessageType.Receiver)
-            { // 位置插值与吸附
+            {
+                EnsureReceiverComponents();
+
+                // 位置插值与吸附
                 if (_hasTargetPos)
                 {
                     float pt = Mathf.Clamp01(positionLerpSpeed * Time.deltaTime);
@@ -107,27 +122,32 @@ namespace MyVerseXRSDK
                     }
                 }
 
+                // 5Hz 位置同步（200ms 间隔）下，插值约 120ms 收敛：保留 0.28s 移动动画防抖窗口，消除走路与待机高频抽搐
                 if (_hasTargetPos || _hasTargetRot)
                 {
-                    anim.PlayMoveClip();
+                    _moveAnimHoldUntil = Time.unscaledTime + MoveToIdleDebounceSec;
+                }
+
+                if (_hasTargetPos || _hasTargetRot || Time.unscaledTime < _moveAnimHoldUntil)
+                {
+                    anim?.PlayMoveClip();
                 }
                 else
                 {
-                    anim.PlayIdleClip();
+                    anim?.PlayIdleClip();
                 }
 
-                if (Time.time >= m_NextDistanceCheckTime)
+                if (Time.unscaledTime >= m_NextDistanceCheckTime)
                 {
                     DistanceDetection();
-                    m_NextDistanceCheckTime = Time.time + 1f;
+                    m_NextDistanceCheckTime = Time.unscaledTime + 1f;
                 }
             }
             else if (messageType == MessageType.Reporter)
             {
-                if (Time.time < _nextUploadTime) return;
+                if (Time.unscaledTime < _nextUploadTime) return;
 
-                Vector3 localPos = transform.localPosition;
-                Vector3 localEuler = transform.localEulerAngles;
+                MVXRSDK.ResolvePoseInParentSpace(transform, MVXRSDK.XROffsetNode, out Vector3 localPos, out Vector3 localEuler);
 
                 float dx = localPos.x - _lastUploadedLocalPos.x;
                 float dz = localPos.z - _lastUploadedLocalPos.z;
@@ -150,7 +170,7 @@ namespace MyVerseXRSDK
                     UploadTransform(_uploadPosXZ, _uploadEulerY);
                 }
 
-                _nextUploadTime = Time.time + uploadInterval;
+                _nextUploadTime = Time.unscaledTime + uploadInterval;
             }
 
         }
@@ -158,30 +178,47 @@ namespace MyVerseXRSDK
 
         private void DistanceDetection()
         {
-
-
             if (meshRenderer == null) return;
             // SelfTransform 未注册 / 已随 XR 销毁时无参考点，跳过本次可见性判定（对齐 SpaceObstacles）
             var self = MVXRSDK.SelfTransform;
             if (self == null) return;
+
+            Transform referenceSpace = transform.parent != null ? transform.parent : MVXRSDK.XROffsetNode;
+            MVXRSDK.ResolvePoseInParentSpace(self, referenceSpace, out Vector3 selfInSpace, out _);
+
             rolePos.x = transform.localPosition.x;
             rolePos.y = transform.localPosition.z;
-            m_XRPos.x = self.localPosition.x;
-            m_XRPos.y = self.localPosition.z;
+            m_XRPos.x = selfInSpace.x;
+            m_XRPos.y = selfInSpace.z;
             float dx = rolePos.x - m_XRPos.x;
             float dy = rolePos.y - m_XRPos.y;
             float distSqr = dx * dx + dy * dy;
-            float thresholdSqr = m_DisplayDistance * m_DisplayDistance;
-            if (distSqr > thresholdSqr)
-            {
-                meshRenderer.enabled = false;
-            }
-            else
-            {
-                meshRenderer.enabled = true;
-            }
 
+            float effectiveDist = meshRenderer.enabled ? (m_DisplayDistance + VisibilityHysteresisMeters) : m_DisplayDistance;
+            float thresholdSqr = effectiveDist * effectiveDist;
+            meshRenderer.enabled = distSqr <= thresholdSqr;
         }
+
+        /// <summary>
+        /// 角色出池或首次绑定时立即吸附到目标位姿并刷新可见性，消除复用池内旧实例时的跨场滑行与首秒隐形。
+        /// </summary>
+        internal void SnapTo(Vector3 targetPosition, Vector3 targetEulerAngles)
+        {
+            if (messageType != MessageType.Receiver) return;
+            EnsureReceiverComponents();
+            transform.localPosition = targetPosition;
+            transform.localRotation = Quaternion.Euler(targetEulerAngles);
+            _targetPosition = targetPosition;
+            _targetRotation = transform.localRotation;
+            _hasTargetPos = false;
+            _hasTargetRot = false;
+            _moveAnimHoldUntil = 0f;
+            if (meshRenderer != null) meshRenderer.enabled = true;
+            DistanceDetection();
+            m_NextDistanceCheckTime = Time.unscaledTime + 1f;
+            anim?.PlayIdleClip();
+        }
+
         /// <summary>
         /// 兼容旧调用：同时平滑移动与旋转（包装调用）
         /// </summary>
@@ -195,6 +232,7 @@ namespace MyVerseXRSDK
             {
                 _targetPosition = targetPosition;
                 _hasTargetPos = true;
+                _moveAnimHoldUntil = Time.unscaledTime + MoveToIdleDebounceSec;
             }
 
             Quaternion targetRot = Quaternion.Euler(targetEulerAngles);
@@ -203,6 +241,7 @@ namespace MyVerseXRSDK
             {
                 _targetRotation = targetRot;
                 _hasTargetRot = true;
+                _moveAnimHoldUntil = Time.unscaledTime + MoveToIdleDebounceSec;
             }
         }
 
@@ -215,13 +254,17 @@ namespace MyVerseXRSDK
         private void OnEnable()
         {
             MonoSystem.AddUpdateListener(OnUpdate);
-            _lastUploadedLocalPos = transform.localPosition;
-            _lastUploadedLocalRotY = transform.localEulerAngles.y;
+            MVXRSDK.ResolvePoseInParentSpace(transform, MVXRSDK.XROffsetNode, out Vector3 localPos, out Vector3 localEuler);
+            _lastUploadedLocalPos = localPos;
+            _lastUploadedLocalRotY = localEuler.y;
         }
 
         private void OnDisable()
         {
             MonoSystem.RemoveUpdateListener(OnUpdate);
+            _hasTargetPos = false;
+            _hasTargetRot = false;
+            _moveAnimHoldUntil = 0f;
         }
 
         private void OnDestroy()
@@ -292,9 +335,28 @@ namespace MyVerseXRSDK
         /// </summary>
         public void SetRole(MessageType type)
         {
-            if (messageType == type) return;
+            if (messageType == type)
+            {
+                if (type == MessageType.Receiver) EnsureReceiverComponents();
+                return;
+            }
             messageType = type;
-
+            if (type == MessageType.Receiver)
+            {
+                EnsureReceiverComponents();
+            }
+            else
+            {
+                _hasTargetPos = false;
+                _hasTargetRot = false;
+                _moveAnimHoldUntil = 0f;
+                if (type == MessageType.Reporter)
+                {
+                    MVXRSDK.ResolvePoseInParentSpace(transform, MVXRSDK.XROffsetNode, out Vector3 localPos, out Vector3 localEuler);
+                    _lastUploadedLocalPos = localPos;
+                    _lastUploadedLocalRotY = localEuler.y;
+                }
+            }
         }
 
         /// <summary>设置该虚影的可见距离阈值（米，仅 Receiver 的可见性判定使用）。&lt;=0 回退默认 2m。</summary>

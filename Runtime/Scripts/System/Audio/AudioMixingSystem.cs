@@ -22,10 +22,23 @@ namespace MyVerseXRSDK
         // 工作采样率 = 设备输出采样率：游戏音 OnAudioFilterRead 的产生节奏与 feeder 回调的消费节奏
         // 都由设备输出率驱动，取同值 ring 写入/消费流速才平衡，且最常见输入（游戏音）直通零重采样。
         // 48000 仅是 Init 前 / 读不到输出率时的兜底
-        private static int s_MixSampleRate = 48000;
+        private static volatile int s_MixSampleRate = 48000;
 
         /// <summary>ring 内数据的真实采样率。AudioStreamFeeder.SetData 必须按它声明，否则 WebRTC 端音调/速度失真。</summary>
         internal static int MixSampleRate => s_MixSampleRate;
+
+        /// <summary>主线程响应音频输出设备切换：刷新混音工作采样率并清空旧率缓冲。</summary>
+        internal static int RefreshOutputSampleRate()
+        {
+            int outputRate = AudioSettings.outputSampleRate;
+            if (outputRate <= 0) return s_MixSampleRate;
+            if (outputRate != s_MixSampleRate)
+            {
+                s_MixSampleRate = outputRate;
+                ClearAllBuffers();
+            }
+            return s_MixSampleRate;
+        }
 
         // ~683ms @ 48k mono；足够吸收主线程 / 编码线程的临时抖动而不溢出
         private const int RingCapacitySamples = 32768;
@@ -122,10 +135,13 @@ namespace MyVerseXRSDK
             }
             if (s_FeederGo != null)
             {
-                if (Application.isPlaying)
-                    UnityEngine.Object.Destroy(s_FeederGo);
-                else
-                    UnityEngine.Object.DestroyImmediate(s_FeederGo);
+                if (!MVXRSDK.IsInHostOnDestroy)
+                {
+                    if (Application.isPlaying)
+                        UnityEngine.Object.Destroy(s_FeederGo);
+                    else
+                        UnityEngine.Object.DestroyImmediate(s_FeederGo);
+                }
                 s_FeederGo = null;
             }
             // 清空缓冲，避免下次 Attach 时残留旧音频
@@ -181,47 +197,44 @@ namespace MyVerseXRSDK
             ref ResampleState resample)
         {
             if (pcm == null || pcm.Length == 0) return;
-            // 入参校验（含报错）由 MVXRSDK.ValidatePcmArgs 负责抛异常；这里是音频线程热路径
-            // （游戏音 Tap 从 OnAudioFilterRead 调进来，音频线程禁止打日志），只做防御性静默丢弃
-            if (channels < 1 || channels > 2) return;
+            // 支持 1..8 声道（单声道、立体声、四声道、5.1、7.1 环绕声）自动下混为单声道；音频线程禁止打日志
+            if (channels < 1 || channels > 8) return;
             if (sampleRate <= 0) return;
 
             int srcFrames = pcm.Length / channels;
             if (srcFrames == 0) return;
 
+            int mixRate = s_MixSampleRate;
             // 路径 1：输入采样率 == 工作采样率，直通（游戏音典型路径，最快）
-            if (sampleRate == s_MixSampleRate)
+            if (sampleRate == mixRate)
             {
                 lock (lockObj)
                 {
                     for (int i = 0; i < srcFrames; i++)
                     {
-                        float mono = channels == 1 ? pcm[i] : (pcm[i * 2] + pcm[i * 2 + 1]) * 0.5f;
+                        float mono = DownmixFrameToMono(pcm, i * channels, channels);
                         RingPush(ring, ref readIdx, ref writeIdx, ref count, mono);
                     }
                 }
-                // 同步更新 resample 状态，以备后续切换到 44.1k 时不丢失上下文
-                if (channels == 1) resample.LastSample = pcm[srcFrames - 1];
-                else resample.LastSample = (pcm[(srcFrames - 1) * 2] + pcm[(srcFrames - 1) * 2 + 1]) * 0.5f;
+                // 同步更新 resample 状态，以备后续切换采样率时不丢失上下文
+                resample.LastSample = DownmixFrameToMono(pcm, (srcFrames - 1) * channels, channels);
                 resample.HasLast = true;
                 resample.Pos = 0;  // 直通模式不维持小数位置
                 return;
             }
 
-            // 路径 2：任意采样率 → 工作采样率 线性插值。上采样（如 44.1k→48k）质量足够；
-            // 高于工作率的输入降采样（如 48k 麦克风→24k）无低通会有轻微混叠，
-            // 语音 Nyquist 12k 内不受影响，局域网推流场景可接受
-            ResampleAndPush(pcm, channels, srcFrames, sampleRate, ring, lockObj, ref readIdx, ref writeIdx, ref count, ref resample);
+            // 路径 2：任意采样率 → 工作采样率 线性插值
+            ResampleAndPush(pcm, channels, srcFrames, sampleRate, mixRate, ring, lockObj, ref readIdx, ref writeIdx, ref count, ref resample);
         }
 
         private static void ResampleAndPush(
-            float[] pcm, int channels, int srcFrames, int sampleRate,
+            float[] pcm, int channels, int srcFrames, int sampleRate, int mixRate,
             float[] ring, object lockObj,
             ref int readIdx, ref int writeIdx, ref int count,
             ref ResampleState rs)
         {
             // 比例 = 源帧/目标帧；每输出 1 帧消费 ratio 个源帧
-            double ratio = (double)sampleRate / s_MixSampleRate;
+            double ratio = (double)sampleRate / mixRate;
 
             // 虚拟源数组：若 HasLast，frame 0 = LastSample，frame 1..srcFrames = pcm
             // 否则 frame 0..srcFrames-1 = pcm
@@ -246,9 +259,7 @@ namespace MyVerseXRSDK
             }
 
             // 保存状态：下次的虚拟 frame 0 = 本次 pcm 最后一帧
-            float lastMono = channels == 1
-                ? pcm[srcFrames - 1]
-                : (pcm[(srcFrames - 1) * 2] + pcm[(srcFrames - 1) * 2 + 1]) * 0.5f;
+            float lastMono = DownmixFrameToMono(pcm, (srcFrames - 1) * channels, channels);
             // 下次 pos = 本次 pos - 偏移；偏移 = virtualFrames - 1（因为本次最后一帧将作为下次 frame 0）
             rs.Pos = pos - (virtualFrames - 1);
             rs.LastSample = lastMono;
@@ -263,10 +274,46 @@ namespace MyVerseXRSDK
             if (hasLast)
             {
                 if (i == 0) return lastFromPrev;
-                int p = i - 1;
-                return channels == 1 ? pcm[p] : (pcm[p * 2] + pcm[p * 2 + 1]) * 0.5f;
+                return DownmixFrameToMono(pcm, (i - 1) * channels, channels);
             }
-            return channels == 1 ? pcm[i] : (pcm[i * 2] + pcm[i * 2 + 1]) * 0.5f;
+            return DownmixFrameToMono(pcm, i * channels, channels);
+        }
+
+        /// <summary>
+        /// 将 1..8 声道交错 PCM 单帧按 ITU 环绕声折叠权重下混为单声道（5.1/7.1 跳过 LFE 低音炮声道防轰鸣失真）。
+        /// </summary>
+        internal static float DownmixFrameToMono(float[] pcm, int offset, int channels)
+        {
+            const float kInvSqrt2 = 0.70710678f;
+            switch (channels)
+            {
+                case 1:
+                    return pcm[offset];
+                case 2:
+                    return (pcm[offset] + pcm[offset + 1]) * 0.5f;
+                case 3:
+                    // L, R, C
+                    return (pcm[offset] + pcm[offset + 1] + kInvSqrt2 * pcm[offset + 2]) * (1f / (2f + kInvSqrt2));
+                case 4:
+                    // Quad: L, R, SL, SR
+                    return (pcm[offset] + pcm[offset + 1] + kInvSqrt2 * (pcm[offset + 2] + pcm[offset + 3])) * (1f / (2f + 2f * kInvSqrt2));
+                case 5:
+                    // 5.0: L, R, C, SL, SR
+                    return (pcm[offset] + pcm[offset + 1] + kInvSqrt2 * (pcm[offset + 2] + pcm[offset + 3] + pcm[offset + 4])) * (1f / (2f + 3f * kInvSqrt2));
+                case 6:
+                    // 5.1: L(0), R(1), C(2), LFE(3-跳过), SL(4), SR(5)
+                    return (pcm[offset] + pcm[offset + 1] + kInvSqrt2 * (pcm[offset + 2] + pcm[offset + 4] + pcm[offset + 5])) * (1f / (2f + 3f * kInvSqrt2));
+                case 7:
+                    // 6.1: L(0), R(1), C(2), LFE(3-跳过), SL(4), SR(5), BC(6)
+                    return (pcm[offset] + pcm[offset + 1] + kInvSqrt2 * (pcm[offset + 2] + pcm[offset + 4] + pcm[offset + 5] + pcm[offset + 6])) * (1f / (2f + 4f * kInvSqrt2));
+                case 8:
+                    // 7.1: L(0), R(1), C(2), LFE(3-跳过), BL(4), BR(5), SL(6), SR(7)
+                    return (pcm[offset] + pcm[offset + 1] + kInvSqrt2 * (pcm[offset + 2] + pcm[offset + 4] + pcm[offset + 5] + pcm[offset + 6] + pcm[offset + 7])) * (1f / (2f + 5f * kInvSqrt2));
+                default:
+                    float sum = 0f;
+                    for (int c = 0; c < channels; c++) sum += pcm[offset + c];
+                    return sum / channels;
+            }
         }
 
         private static void RingPush(float[] ring, ref int readIdx, ref int writeIdx, ref int count, float sample)

@@ -33,6 +33,7 @@ namespace MyVerseXRSDK
         internal static void InitSDK()
         {
             if (s_Initialized) return;
+            if (transactionModule == null) Start();
             AddEvent();
             s_Initialized = true;
         }

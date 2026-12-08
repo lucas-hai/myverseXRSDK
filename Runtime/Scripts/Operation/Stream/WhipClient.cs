@@ -58,6 +58,15 @@ namespace MyVerseXRSDK
             m_Transport = transport ?? throw new ArgumentNullException(nameof(transport));
         }
 
+        /// <summary>取消本客户端上仍在飞行中的 HTTP 请求（如握手超时中止挂起的 POST）。</summary>
+        internal void CancelInFlight()
+        {
+            if (m_Transport is UnityWebRequestHttpTransport uwrTransport)
+            {
+                uwrTransport.CancelInFlight();
+            }
+        }
+
         /// <summary>
         /// 协程化 WHIP POST。完成时通过 <paramref name="onDone"/> 回调返回 <see cref="WhipResponse"/>。
         /// </summary>
@@ -154,10 +163,10 @@ namespace MyVerseXRSDK
                     $"WhipClient.Delete: 失败 attempt={attempt + 1}/{attempts} " +
                     $"location={location} code={code} msg={raw?.ErrorMsg}");
 
-                // 最后一次失败不再等
+                // 最后一次失败不再等（使用 Realtime 避免游戏暂停 Time.timeScale==0 时冻结 DELETE 重试）
                 if (attempt < attempts - 1)
                 {
-                    yield return new WaitForSeconds(delays[attempt] / 1000f);
+                    yield return new WaitForSecondsRealtime(delays[attempt] / 1000f);
                 }
             }
             // 全部重试耗尽 = mediamtx 真正不可达，升 Error；mediamtx 侧需依赖 stream 空闲超时清理

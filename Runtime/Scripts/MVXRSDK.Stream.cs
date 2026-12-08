@@ -93,8 +93,8 @@ namespace MyVerseXRSDK
             // 不设白名单，只拦无意义入参；区间外视为调用方传错参数
             if (sampleRate < 8000 || sampleRate > 192000)
                 throw new ArgumentException($"{apiName}: 不支持的采样率 {sampleRate}Hz（仅 8000–192000）", nameof(sampleRate));
-            if (channels != 1 && channels != 2)
-                throw new ArgumentException($"{apiName}: 不支持的通道数 {channels}（仅 mono=1 / stereo=2）", nameof(channels));
+            if (channels < 1 || channels > 8)
+                throw new ArgumentException($"{apiName}: 不支持的通道数 {channels}（仅支持 1–8 声道）", nameof(channels));
         }
 
         // ============================== 导播切镜头 ==============================

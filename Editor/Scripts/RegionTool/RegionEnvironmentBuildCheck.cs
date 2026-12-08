@@ -48,7 +48,14 @@ namespace MyVerseXRSDK.Editor
                 return;
             }
 
-            // 3) 封签无效：运行时会整组拒用，出包前必须知道
+            // 3) 条目数值与重复 ID 校验：防非法尺寸（<=0 / NaN / Infinity）或同组重复 ID 打进真机包
+            if (!RegionDataMigration.ValidateSetEntries(set.entries, out string entryError))
+            {
+                Confirm($"激活环境（{envName}）地块数据存在非法条目：{entryError}。\n" +
+                        "请取消出包并在地块编辑器中修正后重新保存。");
+            }
+
+            // 4) 封签无效：运行时会整组拒用，出包前必须知道
             if (!RegionDataSeal.Verify(set))
             {
                 Confirm($"激活环境（{envName}）地块组封签无效（被绕过编辑器修改，或迁移后未补签），" +

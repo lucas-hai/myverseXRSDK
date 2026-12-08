@@ -95,10 +95,13 @@ namespace MyVerseXRSDK
         {
             if (m_View != null)
             {
-                var go = m_View.gameObject;
-                // 运行时用 Destroy（延迟到帧末）；编辑器下（含 EditMode）Destroy 会报错，用 DestroyImmediate
-                if (Application.isPlaying) UnityEngine.Object.Destroy(go);
-                else UnityEngine.Object.DestroyImmediate(go);
+                if (!MVXRSDK.IsInHostOnDestroy)
+                {
+                    var go = m_View.gameObject;
+                    // 运行时用 Destroy（延迟到帧末）；编辑器下（含 EditMode）Destroy 会报错，用 DestroyImmediate
+                    if (Application.isPlaying) UnityEngine.Object.Destroy(go);
+                    else UnityEngine.Object.DestroyImmediate(go);
+                }
             }
             m_View = null;
         }

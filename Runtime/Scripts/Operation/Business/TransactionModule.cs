@@ -23,9 +23,15 @@ namespace MyVerseXRSDK
             [JsonProperty("code")] public int Code;
         }
 
+        internal static string BuildDeductionUrl(string rawBaseUrl)
+        {
+            if (string.IsNullOrWhiteSpace(rawBaseUrl)) return string.Empty;
+            return $"{rawBaseUrl.Trim().TrimEnd('/')}/{MVXRSDKConfig.API_DEDUCTION.TrimStart('/')}";
+        }
+
         internal void RequestIntegralUse(Action<bool> onComplete)
         {
-            var api = string.Format("{0}{1}", MVXRSDK.BaseUrl, MVXRSDKConfig.API_DEDUCTION);
+            var api = BuildDeductionUrl(MVXRSDK.BaseUrl);
             var req = new IntegralUseRequest
             {
                 GameType = 1,
