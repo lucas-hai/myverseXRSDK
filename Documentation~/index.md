@@ -35,7 +35,7 @@ MyVerse XR SDK 是一套用于 XR（扩展现实）多人协作的 Unity 工具�
 在 Package Manager 左上角 `+` → **Add package from git URL**（或编辑 `Packages/manifest.json`）：
 
 - **持续跟进 3.x 最新热修**：`https://github.com/lucas-hai/myverseXRSDK.git#release/3.x`（后续发布新 3.x 补丁后，在 Package Manager 选中本包点击 **Update** 即可升级，不会误升至不兼容的 4.x）。
-- **封版锁死指定小版本**：`https://github.com/lucas-hai/myverseXRSDK.git#v3.3.6`。
+- **封版锁死指定小版本**：`https://github.com/lucas-hai/myverseXRSDK.git#v3.3.7`。
 - **注意**：切勿使用不带 `#...` 的裸仓库地址，裸地址默认拉取 `main`（4.x）。
 
 **方式二：本地嵌入式 UPM 包**
@@ -64,10 +64,11 @@ Unity 会自动识别 `Packages/` 下含 `package.json` 的目录为 local embed
 
 | 依赖 | 版本 | 用途 |
 |---|---|---|
-| `com.unity.webrtc` | 3.0.0-pre.8 | WebRTC（WHIP）推流 |
-| `com.unity.nuget.newtonsoft-json` | 3.0.2+ | JSON 序列化 |
+| `com.unity.webrtc` | 3.0.0 | WebRTC（WHIP）推流 |
+| `com.unity.nuget.newtonsoft-json` | 3.2.2+ | JSON 序列化 |
+| `com.unity.render-pipelines.universal` | 17.0.3+ | URP 渲染管线 |
 
-**URP（Universal RP）单独说明**：URP 与 SRP Core **不在** SDK 的 `package.json` 依赖里，由**宿主工程**提供——SDK 程序集 `MVXRSDK.asmdef` 通过 `references` 引用 `Unity.RenderPipelines.Universal.Runtime` / `Unity.RenderPipelines.Core.Runtime`，并对 URP / SRP Core **17.x** 定义 `versionDefines` 条件编译宏（`MV_URP_17_OR_NEWER` / `MV_SRP_CORE_17_OR_NEWER`，前向兼容）。当前宿主工程实测使用 **URP 14.0.11**，请确保宿主工程已安装并启用 URP。
+**URP（Universal RP）说明**：SDK 程序集 `MVXRSDK.asmdef` 引用 `Unity.RenderPipelines.Universal.Runtime` / `Unity.RenderPipelines.Core.Runtime`，当前开发宿主工程使用 Unity `6000.3.15f1`（**URP 17.3.0**），请确保业务工程已启用 URP 管线资产。
 
 > 推流子系统与 NetworkFailureHUD 的着色器路径依赖 URP，务必保证宿主工程已正确配置。
 
@@ -92,8 +93,8 @@ Package Manager 窗口 → 选中 `MyVerse XR SDK` → `Samples` 标签 → `Dem
 
 ## 3. 前置条件
 
-- **Unity 2022.3 LTS** 或更新版本。
-- 渲染管线为 **URP**（由宿主工程提供；当前工程实测 14.0.11，详见 §2.2）。
+- **Unity 6000.0 LTS** 或更新版本（不再支持 Unity 6 以下版本）。
+- 渲染管线为 **URP 17.0.3+**（开发宿主工程实测 URP 17.3.0，详见 §2.2）。
 - 目标设备 OpenXR 服务已初始化、可获取设备 SN 码。**推荐 PICO 4 / 4U（实测过）**，其它 OpenXR 设备兼容但未实测。
 - **必须先成功取到设备 SN，再调用 `InitMVXRSDK`** —— SN 是 SDK 初始化与中控识别的唯一标识。
 - 外部应用资源（若用到）存放路径约定为 `/storage/emulated/0/myverse/`。
@@ -389,7 +390,7 @@ MVXRSDK.Debug_SimulateNotifyLive("192.168.1.100", start: true);
 
 ## 8. 平台与 WebRTC 约束
 
-推流子系统建立在 `com.unity.webrtc 3.0.0-pre.8` 上。以下为**要点级**说明，详细配置项、默认值、约束表交给 [API 文档](api-reference.md) 的 `StreamConfig` 章节。
+推流子系统建立在 `com.unity.webrtc 3.0.0` 上。以下为**要点级**说明，详细配置项、默认值、约束表交给 [API 文档](api-reference.md) 的 `StreamConfig` 章节。
 
 - **PICO / Vulkan 历史坑（已收窄）**：2026-05 实测故障是 **Vulkan + FDM 注视点渲染下读 XR eye buffer（multiview Tex2DArray）内容错乱** —— 坑在**采集层**，编码 / 传输当时即正常。v3 推流源是独立相机直渲普通 RT（不读 eye buffer），该风险点不在链路上，**构建可用 Vulkan**。约束保留：**禁止新代码从主相机 / eye buffer / 屏幕抓帧走 Vulkan**，否则会复现错乱。
 - **RT 尺寸上下限**：编码器对绑定 RT 有最小尺寸要求（145×49），SDK 在会话入口预检、低于即 fail-fast；最大支持到 4096×4096。内部 RT 固定 16:9、偶数对齐（H.264 要求）。

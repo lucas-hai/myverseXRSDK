@@ -6,6 +6,16 @@
 
 ---
 
+## [3.3.7] - 2026-12-08
+
+### Changed
+- **全面切入 Unity 6 基线（停止支持 Unity 6 以下版本）**：
+  - `package.json` 最低引擎要求由 `2022.3` 升级至 `6000.0`（兼容 Unity 6.0 ~ 6.3+ LTS），不再支持 Unity 2022 及以下版本。
+  - 随包依赖全面升级至 Unity 6 正式版：`com.unity.webrtc` 升级至 `3.0.0` 正式版（含 Android 16KB 页对齐与 `VideoStreamTrack` 启动修复），`com.unity.render-pipelines.universal` 升级至 `17.0.3`，`com.unity.nuget.newtonsoft-json` 升级至 `3.2.2`。
+  - 迁移 `RegionTileMaterial.mat` 至 URP 17 材质序列化格式，开发宿主工程统一升级至 Unity `6000.3.15f1`（URP `17.3.0`）。
+
+---
+
 ## [3.3.6] - 2026-12-07
 
 ### Fixed

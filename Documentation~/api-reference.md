@@ -985,7 +985,7 @@ MVXRSDK.SendDirectorRequest(opts, myCamera);
 
 `sealed class`，推流实时统计快照。由 WebRTCSystem 每 `StreamConfig.StatsReportIntervalMs`（默认 1000ms）采集一次，通过 `MVXRSDK.OnPushStreamStats` 事件回调与 `MVXRSDK.GetStreamStats()` 同步查询两条路径暴露（`StreamStats.cs:3-14`）。
 
-数据来源（com.unity.webrtc 3.0.0-pre.8）：`RTCOutboundRTPStreamStats`（发送字节/包数/编码帧数）、`RTCRemoteInboundRtpStreamStats`（远端丢包/jitter/RTT）、`RTCIceCandidatePairStats`（可用上行带宽/RTT）。字段为 0 表示该指标在本周期未拿到（如握手刚完成时 remote-inbound 还没回报）（`StreamStats.cs:6-12`）。
+数据来源（com.unity.webrtc 3.0.0）：`RTCOutboundRTPStreamStats`（发送字节/包数/编码帧数）、`RTCRemoteInboundRtpStreamStats`（远端丢包/jitter/RTT）、`RTCIceCandidatePairStats`（可用上行带宽/RTT）。字段为 0 表示该指标在本周期未拿到（如握手刚完成时 remote-inbound 还没回报）（`StreamStats.cs:6-12`）。
 
 定义：`public sealed class StreamStats`（`StreamStats.cs:14`）。
 

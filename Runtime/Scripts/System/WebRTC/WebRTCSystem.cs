@@ -7,7 +7,7 @@ using UnityEngine;
 namespace MyVerseXRSDK
 {
     /// <summary>
-    /// WebRTC 会话 System 层实现，基于 com.unity.webrtc 3.0.0-pre.8。
+    /// WebRTC 会话 System 层实现，基于 com.unity.webrtc 3.0.0。
     /// 流程：Start → createOffer → SDP munge（H.264 强制 + b=AS:3500）
     ///       → setLocalDescription → 等 ICE gathering complete → OnLocalSdpReady
     ///       外部 POST 拿 answer → SetRemoteAnswer → 等 Connected → OnConnected
@@ -56,7 +56,7 @@ namespace MyVerseXRSDK
             m_OwnsUpdateLoop = ownsUpdateLoop;
         }
 
-        // com.unity.webrtc 3.0.0-pre.8 H.264/VP8 编码器对 VideoStreamTrack 绑定 RT 的最小尺寸要求
+        // com.unity.webrtc 3.0.0 H.264/VP8 编码器对 VideoStreamTrack 绑定 RT 的最小尺寸要求
         // （来自 native 异常 "Texture size is invalid. minWidth:145, maxWidth:4096 minHeight:49, maxHeight:4096"）
         // 低于此值时 new VideoStreamTrack(rt) 会抛，被 try/catch 包成 WebRTCInitFailed 而语义模糊。
         // 在 Start 入口预检 fail-fast，给业务方明确错误码定位到 RT 尺寸问题
