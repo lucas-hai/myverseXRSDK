@@ -107,9 +107,6 @@ namespace MyVerseXRSDK
             var callbacks = new PermissionCallbacks();
             callbacks.PermissionGranted += OnPermissionGranted;
             callbacks.PermissionDenied += OnPermissionDenied;
-#if !UNITY_6000_0_OR_NEWER
-            callbacks.PermissionDeniedAndDontAskAgain += OnPermissionDenied;
-#endif
             Permission.RequestUserPermissions(missing.ToArray(), callbacks);
         }
 

@@ -26,13 +26,13 @@ MVXRSDK.Create(SdkOptions) → SdkClient
 
 ## 2. 安装与依赖
 
-接入方的最低版本是 Unity 2022.3 LTS，URP 为必需依赖。开发用宿主工程为 Unity 6.3 LTS（`6000.3.15f1`），显式选用 URP 17.3.0、Unity WebRTC 3.0.0；这不是对所有业务工程的新下限。不要在 2022.3 中强装仅支持 Unity 6 的 WebRTC 稳定版。下面是 **SDK 自身**保留的依赖基线：
+接入方的最低版本是 **Unity 6（`6000.0` LTS 及以上，不再支持 Unity 6 以下版本）**，URP 为必需依赖；开发用宿主工程为 Unity 6.3 LTS（`6000.3.15f1`，URP `17.3.0`）。下面是 **SDK 自身**声明的依赖基线：
 
 | 包 | 版本 |
 |---|---|
-| `com.unity.webrtc` | `3.0.0-pre.8` |
-| `com.unity.nuget.newtonsoft-json` | `3.0.2` |
-| `com.unity.render-pipelines.universal` | `14.0.11` |
+| `com.unity.webrtc` | `3.0.0` |
+| `com.unity.nuget.newtonsoft-json` | `3.2.2` |
+| `com.unity.render-pipelines.universal` | `17.0.3` |
 
 可将完整包目录放到工程 `Packages/` 下，或通过 Package Manager 的本地 `package.json` 导入。使用 Git 分发（`https://github.com/lucas-hai/myverseXRSDK.git`）时：填 `#main` 可在 Package Manager 中点 **Update** 跟进 4.x 最新版，填 `#release/3.x` 可留在 3.x 跟进热修（不升 4.x），封版项目则锁定**实际已发布**的 `#vX.Y.Z` tag（本地版本变更不代表远端已发布）。不要同时保留旧 SDK DLL 或拷贝到 Assets 的旧脚本。
 

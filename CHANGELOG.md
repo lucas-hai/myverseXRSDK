@@ -6,6 +6,12 @@
 
 ---
 
+## [4.1.1] - 2026-12-08
+
+- **全面切入 Unity 6 基线（停止支持 Unity 6 以下版本）**：
+  - `package.json` 最低引擎要求由 `2022.3` 升级至 `6000.0`（兼容 Unity 6.0 ~ 6.3+ LTS），不再支持 Unity 2022 及以下版本，并清理旧版条件编译分支。
+  - 随包依赖全面升级至 Unity 6 正式版：`com.unity.webrtc` 升级至 `3.0.0` 正式版（含 Android 16KB 页对齐与 `VideoStreamTrack` 启动修复），`com.unity.render-pipelines.universal` 升级至 `17.0.3`，`com.unity.nuget.newtonsoft-json` 升级至 `3.2.2`。
+
 ## [4.1.0] - 2026-12-07
 
 - 新增人体空间触觉马甲域服务 `SdkClient.Vest`（`VestService`）、配置开关 `SdkOptions.EnableVest`（默认关闭，不弹蓝牙权限、不轮询中控）以及可复用触觉资产 `VestHapticClip`（`Create → MyVerse XR SDK → Vest Haptic Clip`）：

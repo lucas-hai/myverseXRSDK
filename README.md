@@ -4,13 +4,12 @@ MyVerse XR SDK 帮 Unity 应用把多台设备接入同一个中控房间，把�
 
 **第一次用，从 [第一次接入：从安装到看到 Joined](Documentation~/getting-started.md) 开始。** 里面有 Package Manager 安装步骤、无需写代码的 `01_Connection` 操作，以及可以挂到自己场景上的完整 C# 组件。若目的是先看看视频能否推通，不必先连房间，直接看下表的 04。
 
-**4.x 是不兼容 3.x C# API 的主版本。本包版本为 `4.1.0`，适合按下述流程接入使用；可安装版本以独立包仓实际 Tag 为准。**
+**4.x 是不兼容 3.x C# API 的主版本。本包版本为 `4.1.1`，适合按下述流程接入使用；可安装版本以独立包仓实际 Tag 为准。**
 
 ## 环境与安装
 
-- SDK最低Unity版本仍为2022.3 LTS，URP必需；宿主开发工程已升级Unity 6.3 LTS `6000.3.15f1`。
-- 清单依赖保留兼容基线：URP 14.0.11、Unity WebRTC 3.0.0-pre.8、Newtonsoft.Json 3.0.2。
-- Unity 6宿主可显式使用URP `17.3.0`及Unity WebRTC `3.0.0`；稳定版WebRTC要求Unity 6000.0+，不要给2022.3工程安装该版本。本轮已执行两代Editor的SDK自动测试，未替代Android/PICO/Vulkan真机验收。
+- SDK 最低 Unity 版本为 **Unity 6（`6000.0` LTS 及以上）**，不再支持 Unity 6 以下版本；URP 为必需依赖，开发宿主工程使用 Unity `6000.3.15f1`（URP `17.3.0`）。
+- 随包清单依赖自动解析：`com.unity.render-pipelines.universal` `17.0.3`、`com.unity.webrtc` `3.0.0` 正式版、`com.unity.nuget.newtonsoft-json` `3.2.2`。Editor 自动测试不能替代 Android / PICO / Vulkan 真机验收。
 - 目标设备 PICO 4/4U（Android）；SDK Runtime 不直接引用 PICO 程序集。
 - 可将完整包放到工程 `Packages/com.myverse.xrsdk/`，或通过 Package Manager 的本地 `package.json` 导入。
 - Git 分发仓库为 `https://github.com/lucas-hai/myverseXRSDK.git`，同时维护 **4.x** 与 **3.x** 两条更新轨道：
@@ -19,9 +18,9 @@ MyVerse XR SDK 帮 Unity 应用把多台设备接入同一个中控房间，把�
 |---|---|---|
 | **跟进 4.x 最新版** | `https://github.com/lucas-hai/myverseXRSDK.git#main` | 在 Package Manager 选中本包点 **Update** |
 | **留在 3.x 跟进最新热修（不升 4.x）** | `https://github.com/lucas-hai/myverseXRSDK.git#release/3.x` | 在 Package Manager 选中本包点 **Update** |
-| **封版锁死指定版本** | `...#v4.1.0` 或 `...#v3.3.5`（以包仓实际已发布 Tag 为准） | 修改 `manifest.json` 中的 Tag 后保存 |
+| **封版锁死指定版本** | `...#v4.1.1` 或 `...#v3.3.7`（以包仓实际已发布 Tag 为准） | 修改 `manifest.json` 中的 Tag 后保存 |
 
-> 注意：不带 `#...` 的裸地址默认拉取 `main`（4.x）。仍在使用 3.x API 的工程请显式指定 `#release/3.x` 或 `#v3.3.5`，避免点击 Update 时跨大版本升级。
+> 注意：不带 `#...` 的裸地址默认拉取 `main`（4.x）。仍在使用 3.x API 的工程请显式指定 `#release/3.x` 或 `#v3.3.7`，避免点击 Update 时跨大版本升级。
 
 ## 接入时先分清三件事
 

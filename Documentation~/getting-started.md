@@ -6,16 +6,16 @@
 
 | 准备什么 | 去哪里拿 | 第一次要注意什么 |
 |---|---|---|
-| Unity 工程和 SDK | 使用 URP 的 Unity 工程；从团队指定的包目录或包仓安装 | SDK 最低 Unity 2022.3；本仓库的开发工程是 Unity 6.3。不要为了打开开发工程而要求所有接入方升级 Unity。 |
+| Unity 工程和 SDK | 使用 URP 的 Unity 6 工程；从团队指定的包目录或包仓安装 | SDK 最低要求 Unity `6000.0` LTS（不再支持 Unity 6 以下版本）；本仓库开发工程为 Unity `6000.3.15f1`。 |
 | `Device Id`（设备标识） | 向中控管理员确认，在网页控制台的设备管理中核对 | 是中控认识的那台设备的标识，不是随便起的玩家名，也不是开发者平台的 AppId。场景里的 `editor-connection` 只是示例值。 |
 | 中控地址和房间分配 | 联调时请管理员提供可从 Editor 电脑访问的中控 **HTTP(S) 基地址**，并在控制台开房、将同一设备拉入 | 没分房时客户端可以一直等，这是正常行为。此次不需要房间 WebSocket 地址、WHIP 地址或账务地址。 |
 
 ## 2. 安装并找到示例（二选一）
 
 - **使用分发包的业务工程：** 打开 Unity 的 **Package Manager**（Window 菜单下，部分版本在 Package Management 子菜单）。从 `+` 菜单选 **Install/Add package from git URL**，按版本策略填入包仓地址：
-  - **锁定当前版本：** `https://github.com/lucas-hai/myverseXRSDK.git#v4.1.0`（以包仓出现该标签为准；发布前可用 **Install/Add package from tarball** 导入本地 `.tgz`）。
+  - **锁定当前版本：** `https://github.com/lucas-hai/myverseXRSDK.git#v4.1.1`（以包仓出现该标签为准；发布前可用 **Install/Add package from tarball** 导入本地 `.tgz`）。
   - **持续跟进 4.x 最新版：** `https://github.com/lucas-hai/myverseXRSDK.git#main`（后续有新版本时，在 Package Manager 选中本包点 **Update** 即可更新）。
-  - **旧项目留在 3.x 跟进热修：** `https://github.com/lucas-hai/myverseXRSDK.git#release/3.x`（或锁定 `#v3.3.5`，切勿省略 `#...` 否则默认拉取 4.x）。
+  - **旧项目留在 3.x 跟进热修：** `https://github.com/lucas-hai/myverseXRSDK.git#release/3.x`（或锁定 `#v3.3.7`，切勿省略 `#...` 否则默认拉取 4.x）。
   - 也可以选择 **Install/Add package from disk**，指向分发包的 `package.json`。等编译完成，在 **MyVerse XR SDK → Samples → Editor Integration Demos → Import** 导入示例。到 Project 的 `Assets/Samples/` 下，打开导入副本的 `Scenes/01_Connection.unity`。
 - **已经打开本仓库的开发工程：** 包已嵌入，不再安装也不再 Import。直接打开 `Packages/com.myverse.xrsdk/Samples/EditorDemos/Scenes/01_Connection.unity`。开发目录是 `Samples`，分发包里是 `Samples~`；前者已参与编译，再拷贝一份可能会出现同名程序集。
 

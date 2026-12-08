@@ -9,7 +9,7 @@
 - 开发工作区：直接打开 `Packages/com.myverse.xrsdk/Samples/EditorDemos/Scenes/` 中的场景。
 - UPM分发包：Package Manager → MyVerse XR SDK → Samples → **Editor Integration Demos** → Import，打开导入目录的 `Scenes/`。
 - 开发工作区不要重复导入同一份Sample，避免重复程序集；分发副本使用 `Samples~`。
-- Unity 2022.3 LTS、SDK所需URP；不需要头显或XR Loader。
+- Unity 6000.0 LTS+、SDK所需URP；不需要头显或XR Loader。
 - 在Inspector选中`接入入口_场景名`配置参数。Play后通过组件右上角菜单/右键菜单执行`SDK/`、`业务/`、`空间/`、`推流/`、`音频/`、`场景/`、`马甲/`中的操作，结果看Console。
 - 除04外，Play自动执行连接；04只有显式执行“开始直推”才连接WHIP。所有示例均不自动扣费、请求导演或录制。
 
